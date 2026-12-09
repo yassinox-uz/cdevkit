@@ -335,6 +335,8 @@ On a Mac, `Ctrl` is `Cmd`.
 | Drawn theme images (switches, chevrons) | `~/.cdevkit/theme/` |
 | The memory helper | `~/.cdevkit/bin/devkit-run-<hash>` |
 | Crash report, if an app ever crashes | `~/.cdevkit/crash.log` |
+| The file `cdk` ran last in each folder | `~/.cdevkit/cli.json` |
+| The `cdk` command on Windows (after `install-cli`) | `~/.cdevkit/bin/cdk.cmd` |
 | Executables | `build/` next to your file; standalone ones in `dist/` |
 | Rebuild records | `build/<name>.stamp.json` |
 
@@ -356,3 +358,86 @@ On a Mac, `Ctrl` is `Cmd`.
 | `Alt+Up` does nothing on Linux | Some desktops take `Alt+arrow` for themselves; change that desktop shortcut. |
 
 More in the README's *Common problems*.
+
+## 15. The cdk command line
+
+`cdk` does what the launcher does, in a terminal: no window, so it also works over SSH. It builds the same
+way as the launcher (same options, same `build/` folder, same rebuild check), so switching between the two
+never rebuilds for nothing.
+
+### Putting it on your PATH
+
+Once, from the DevKit folder:
+
+| System | Command | What it changes |
+|---|---|---|
+| Windows | `cdk.cmd install-cli` | writes `~/.cdevkit/bin/cdk.cmd` and adds that folder at the end of your **user** PATH |
+| macOS, Linux | `./cdk install-cli` | links `~/.local/bin/cdk` and, if that folder is not on PATH yet, adds one marked line to `~/.zshrc`, `~/.bashrc` / `~/.bash_profile`, a fish `conf.d` file, or `~/.profile` |
+
+Open a **new** terminal afterwards (open ones keep the old PATH), then check with `cdk doctor`.
+`cdk uninstall-cli` undoes both changes; `--dry-run` shows what either would change. No administrator rights
+are needed. The first `cdk` sets up Python like the start files do, if the apps were never opened.
+
+### Choosing the file without typing its name
+
+| You type | cdk runs |
+|---|---|
+| `cdk` | the file you ran last in this folder; else the only file with a `main()`; else a numbered list |
+| `cdk main.cpp`, `cdk usaco/bfs.cpp` | that file |
+| `cdk bv` | the file whose name best matches: the letters must appear **in order**, and letters at the start of a word count most, so `bv` finds `bfs_v2.cpp` |
+| `cdk usaco` | a folder: as `cdk` inside it |
+
+When two files match equally well (`cdk ma` with `main.cpp` and `math.cpp`), cdk shows a numbered list: type
+a number, press Enter for the first, or type more letters to narrow it. In a script (no terminal to ask in)
+it stops with exit code 2 and lists the files instead. `cdk list` shows every file it can run here.
+
+The first word is a file unless it is a command, so `cdk bv` means `cdk run bv`. Everything after `--` goes to
+your program: `cdk run sol -- 5 7`.
+
+### Commands
+
+| Command | Short | What it does |
+|---|---|---|
+| `run [file]` | `r` | build if something changed, then run in this terminal; the keyboard is the program's input |
+| `build [file]` | `b` | compile now, into `build/` |
+| `test [file]` | `t` | every sample (`name.in` / `name.out`, `tests/1.in`...), each with a judge's verdict |
+| `watch [file]` | `w` | rebuild and run on every save (`-T`: test instead); a new save stops the old run |
+| `bench [file]` | | time several runs (`-n`), output hidden |
+| `compare [file]` | | time the program at -O0, -O2 and -O3 |
+| `asm [file]` | `a` | the assembly, each source line above its instructions (on stdout: `cdk asm x | less`) |
+| `vec [file]` | | which loops GCC vectorised, and why not the others |
+| `debug [file]` | `d` | a -O0 -g copy opened in GDB (LLDB on macOS), in this terminal |
+| `exe [file]` | | a standalone executable in `dist/` |
+| `new NAME` | `n` | a file from a template (`--list` shows them, `-t cpp_contest` picks one) |
+| `list [folder]` | `ls` | the files with a `main()` |
+| `doctor` | | GCC, debugger, CMake, memory checks, whether `cdk` is on PATH |
+
+### Options
+
+The defaults are the launcher's settings (`~/.cdevkit/launcher.json`); options override them for one command.
+
+| Option | Meaning |
+|---|---|
+| `-s 17`, `-s c++23`, `-s gnu++17`, `-s c11` | standard |
+| `-O2` (also `-O0`, `-Og`, `-O3`) | optimisation |
+| `--san` / `--no-san` | memory checks (Linux and macOS) |
+| `--whole` | compile every source file of the folder |
+| `--flags "-DLOCAL"` | extra GCC flags |
+| `--rebuild` | build even if nothing changed |
+| `-i FILE` | send FILE to the program's input (`run`, `watch`, `bench`, `compare`) |
+| `-t SEC` | time limit (`run`, `watch`, `test`; tests default to 10 s) |
+| `-q` | `run` only: just the program's output and errors |
+| `-v` | show the GCC command |
+
+### Output and exit codes
+
+cdk's own messages go to **stderr** and your program's output to **stdout**, so `cdk run sol > out.txt`
+captures the program alone. Colours are used in a terminal only; set `NO_COLOR=1` to turn them off.
+
+| Exit code | Meaning |
+|---|---|
+| your program's code | `run`: what the program returned; a crash by signal N gives 128 + N |
+| 0 / 1 | `test`: all passed / not all; other commands: done / failed (build error...) |
+| 2 | cdk could not do what you asked: unknown file or option, several files matched in a script |
+| 124 | time limit exceeded |
+| 130 | stopped with Ctrl+C |

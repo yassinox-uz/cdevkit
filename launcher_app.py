@@ -16,7 +16,6 @@ import subprocess
 import sys
 import threading
 import time
-from dataclasses import dataclass
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QFileSystemWatcher, QSize, Qt, QTimer
@@ -27,6 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 from devkit import codetools, hints, project, system, templates, toolchain
+from devkit.buildplan import Plan, plan_for, record_build
 from devkit import qt as ui
 from devkit.editor import EditorPanel
 
@@ -341,21 +341,6 @@ class Explorer(QFrame):
             menu.addAction("Open in VS Code", lambda: self.window.open_in_vscode(path))
         menu.addAction("Show in file manager", lambda: system.open_folder(path if kind == "dir" else path.parent))
         menu.exec(self.tree.viewport().mapToGlobal(pos))
-
-
-@dataclass
-class Plan:
-    """Everything one build needs, fixed when the user presses the button: choosing
-    another file while it compiles must not change where it compiles."""
-    cmd: list[str]
-    out: Path
-    sources: list[Path]
-    opts: toolchain.BuildOptions
-    file: Path
-
-    @property
-    def cwd(self) -> Path:
-        return self.file.parent
 
 
 class _Limit:
@@ -779,21 +764,7 @@ class LauncherWindow(QMainWindow):
             self._compilers[lang] = toolchain.find_compiler(lang)
         compiler = self._compilers[lang] or toolchain.compiler_name(lang)
         sources = self._sources(self._checked("whole_folder"))
-        opts = self.options()
-        if mode in ("exe", "exe_run"):
-            opts, out = toolchain.standalone_options(opts), toolchain.standalone_path(self.file)
-        elif mode == "debug":
-            opts, out = toolchain.debug_options(opts), toolchain.debug_path(self.file)
-        elif mode == "asm":
-            out = toolchain.assembly_path(self.file)
-            return Plan(toolchain.assembly_command(compiler, self.file, out, opts), out, [self.file],
-                        toolchain.assembly_options(opts), self.file)
-        elif mode == "vec":
-            cmd = toolchain.vectorise_command(compiler, self.file, opts)
-            return Plan(cmd, Path(cmd[cmd.index("-o") + 1]), [self.file], toolchain.vectorise_options(opts), self.file)
-        else:
-            out = toolchain.output_path(self.file)
-        return Plan(toolchain.build_command(compiler, sources, out, opts), out, sources, opts, self.file)
+        return plan_for(self.file, mode, compiler, sources, self.options())
 
     def _sources(self, whole_folder: bool) -> list[Path]:
         """collect_sources, remembered until the folder changes: the preview asks for it on
@@ -989,15 +960,7 @@ class LauncherWindow(QMainWindow):
         return rebuild
 
     def _record_build(self, plan: Plan) -> None:
-        """Remember the command and the included headers, for the next rebuild check."""
-        rc, text = system.run_capture(toolchain.dependency_command(plan.cmd[0], plan.sources, plan.opts),
-                                      env=system.toolchain_env(), cwd=plan.cwd, timeout=60)
-        deps = []
-        if rc == 0:
-            for dep in toolchain.parse_depfile(text):
-                p = Path(dep)
-                deps.append(str(p if p.is_absolute() else (plan.cwd / p).resolve()))
-        toolchain.write_stamp(plan.out, plan.cmd, self.gcc_version, deps)
+        record_build(plan, self.gcc_version)
 
     def _compile(self, plan: Plan) -> bool:
         cmd, out = plan.cmd, plan.out

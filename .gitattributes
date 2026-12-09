@@ -20,3 +20,6 @@ examples/cpp/*.cpp linguist-language=C++ linguist-documentation=false linguist-v
 
 # Optional: also count Markdown. Remove the # on the next line if you want it in the bar.
 # *.md linguist-detectable=true
+# Windows command scripts need CRLF; the cdk shell script must keep LF.
+*.cmd     text eol=crlf
+cdk       text eol=lf

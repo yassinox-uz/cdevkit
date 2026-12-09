@@ -2,6 +2,34 @@
 
 All notable changes to C/C++ DevKit. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.6.0] - 2026-12-09
+
+A command line, `cdk`, for Windows, macOS and Linux. Nothing in the two apps changes, so a minor version.
+
+### Added
+- **`cdk`**: build, run, test, watch, benchmark, compare, assembly, vectorisation report, debug, standalone
+  executable, new file from a template, list, and `doctor`. It uses the launcher's saved options, and
+  `-s`, `-O`, `--san`, `--flags`... override them for one command.
+- **No full file names**: `cdk` alone runs the file last run in the folder (or the only one with a `main()`);
+  `cdk bv` runs the best fuzzy match (`bfs_v2.cpp`), where letters at the start of a word count most. Equal
+  matches show a numbered list that more letters narrow; a script gets the list and exit code 2 instead.
+- **`cdk watch`**: rebuild and run, or test with `-T`, on every save of the file or a header it includes.
+- **`cdk install-cli` / `uninstall-cli`**: puts the command on the PATH without administrator rights
+  (user PATH on Windows; `~/.local/bin` and the shell's start-up file on macOS and Linux). `--dry-run` shows
+  the changes first.
+- Messages on stderr, the program's output on stdout; the program's exit code is cdk's; Ctrl+C stops the
+  program and cdk reports it.
+
+### Changed
+- The build plan (`Plan`, the rebuild record) moved from `launcher_app.py` to `devkit/buildplan.py`, and the
+  fuzzy matcher from `devkit/qt.py` to `devkit/fuzzy.py`, so the launcher and `cdk` share them.
+- `_common.sh` skips its Qt check when `CDEVKIT_NO_QT_CHECK=1` (set by `cdk`, which needs no display).
+
+### Tests
+- `tests/test_cli.py`: fuzzy matching, file choice (ties, the numbered list, the last file), standards,
+  argument shapes, PATH and shell-file edits, and a real build, run, test and time limit with GCC.
+- CI runs `cdk` through `cdk` / `cdk.cmd` on all three systems.
+
 ## [1.5.2] - 2026-12-05
 
 A bug-fix release for **Show assembly** on macOS, which 1.5.1 did not fully fix.

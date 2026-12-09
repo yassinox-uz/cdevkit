@@ -1209,24 +1209,7 @@ class TaskRunner(QObject):
 
 
 # ----------------------------------------------------------- command palette
-def fuzzy_score(query: str, text: str) -> int | None:
-    """Higher is better; None when the letters of query do not appear in order in text."""
-    q, t = query.lower().strip(), text.lower()
-    if not q:
-        return 0
-    if t.startswith(q):
-        return 1000 - len(t)
-    i = t.find(q)
-    if i >= 0:
-        return 700 - i - len(t) // 4
-    pos, score, last = 0, 300, -1
-    for ch in q:
-        j = t.find(ch, pos)
-        if j < 0:
-            return None
-        score -= (j - last - 1) * 3                  # gaps cost, neighbours are free
-        last, pos = j, j + 1
-    return score - len(t) // 4
+from .fuzzy import fuzzy_score  # noqa: E402  (kept here: ui.fuzzy_score is used by the palette and tests)
 
 
 class CommandPalette:

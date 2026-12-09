@@ -20,6 +20,7 @@ fail() {
 # (servers, WSL, containers) may not, and then the app cannot open a window.
 qt_ready() {
     local err
+    [ "${CDEVKIT_NO_QT_CHECK:-0}" = "1" ] && return 0     # the cdk command line needs no display
     if err="$(.venv/bin/python -c 'import PySide6.QtWidgets' 2>&1)"; then
         return 0
     fi

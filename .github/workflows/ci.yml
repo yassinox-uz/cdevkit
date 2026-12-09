@@ -77,11 +77,11 @@ jobs:
         run: python -m pip install -r requirements.txt
 
       - name: Syntax check (Python)
-        run: python -m compileall -q devkit tests setup_app.py launcher_app.py
+        run: python -m compileall -q devkit tests setup_app.py launcher_app.py cdk.py
 
       - name: Syntax check (shell scripts)
         if: runner.os != 'Windows'
-        run: bash -n _common.sh setup.sh launcher.sh setup.command launcher.command
+        run: bash -n _common.sh setup.sh launcher.sh setup.command launcher.command cdk
 
       # Importing the two apps checks that Qt (PySide6) is installed and the code parses.
       - name: GUI modules import
@@ -91,6 +91,26 @@ jobs:
 
       - name: C/C++ smoke test
         run: python tests/smoke.py
+
+      # The real start scripts: they set up .venv like the apps' start files, then run cdk.
+      - name: cdk command line (macOS, Linux)
+        if: runner.os != 'Windows'
+        run: |
+          ./cdk --version
+          ./cdk doctor
+          ./cdk run examples/c/01_hello.c -q | grep "Hello from C"
+          ./cdk run examples/cpp/01_hello.cpp -q -s 17 -O2 | grep "Hello from C++"
+          ./cdk install-cli --dry-run
+
+      - name: cdk command line (Windows)
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          call cdk.cmd --version || exit /b 1
+          call cdk.cmd doctor || exit /b 1
+          call cdk.cmd run examples\c\01_hello.c -q | findstr /c:"Hello from C" || exit /b 1
+          call cdk.cmd run examples\cpp\01_hello.cpp -q -s 17 -O2 | findstr /c:"Hello from C++" || exit /b 1
+          call cdk.cmd install-cli --dry-run || exit /b 1
 
       # Includes the GUI tests, drawn off screen: no display is needed.
       - name: Unit tests

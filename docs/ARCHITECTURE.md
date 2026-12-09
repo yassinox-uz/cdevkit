@@ -24,10 +24,17 @@ devkit/
                        Console, CommandPalette), TaskRunner
   project.py           Folder scan for the explorer (which files define main())
   templates.py         New file templates
+  buildplan.py         Plan (one build fixed in advance), plan_for, record_build, options_from_settings:
+                       shared by the launcher and cdk, so both make the same command and reuse each
+                       other's executables
+  fuzzy.py             fuzzy_score (palette titles) and path_score (file names, word starts count most)
+  pick.py              cdk's file choice: path, letters of the name, last file per folder, numbered list
+  cli.py               cdk: argparse commands; messages on stderr, the program's output on stdout
+  cli_install.py       cdk install-cli: ~/.cdevkit/bin + user PATH (Windows), ~/.local/bin + shell file
   packs.py, installer.py, configure.py, vscode_settings.py, project_template.py   setup app
 ```
 
-Rule of thumb: **`toolchain.py`, `hints.py`, `codetools.py`, `signatures.py` and `project.py` never import Qt**, so they are tested
+Rule of thumb: **`toolchain.py`, `hints.py`, `codetools.py`, `signatures.py`, `project.py`, `buildplan.py`, `fuzzy.py`, `pick.py` and the `cli*.py` files never import Qt**, so they are tested
 quickly and without a display (`tests/test_core.py`). Everything that draws lives in `qt.py`, `editor.py` and the
 two `*_app.py` files.
 

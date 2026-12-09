@@ -21,6 +21,22 @@ A small Python app that sets up a complete **GCC** development environment for C
 **Documentation:** [User guide](docs/USER_GUIDE.md) (every feature, option and shortcut) ·
 [How it works](docs/ARCHITECTURE.md) (for contributors) · [Changelog](CHANGELOG.md)
 
+## New in 1.6.0: the `cdk` command line
+
+Build, run and judge your files from any terminal, on Windows, macOS and Linux, without typing whole file names:
+
+```text
+cdk                      run the file you ran last in this folder (or choose one from a list)
+cdk bv                   run the file whose name best matches "bv": bfs_v2.cpp
+cdk r -O2 -s 17 sol      run sol.cpp built with -O2 -std=c++17
+cdk run main.cpp -- 5 7  everything after -- goes to your program
+cdk test                 judge every sample: Accepted, Wrong answer, Time limit exceeded, Runtime error
+cdk watch -T             test again every time you save
+```
+
+Put it on your PATH once with `./cdk install-cli` (macOS, Linux) or `cdk.cmd install-cli` (Windows), then
+open a new terminal. Every command is in the [user guide](docs/USER_GUIDE.md#15-the-cdk-command-line).
+
 ## New in 1.5.0 "Aqua"
 
 - **Test all samples**: one key runs every sample next to your file (`name.in` / `name.out`, `name.2.in`...,
@@ -78,7 +94,7 @@ Full details in [CHANGELOG.md](CHANGELOG.md).
 
 ## Start
 
-For the version number, rely on the [latest GitHub release](https://github.com/yassinox12834/cdevkit/releases/latest). It is the reference; the badge above reads from it, and the files in this folder may be ahead of the last release. This README describes version **1.5.2**, and every version is listed in [CHANGELOG.md](CHANGELOG.md).
+For the version number, rely on the [latest GitHub release](https://github.com/yassinox12834/cdevkit/releases/latest). It is the reference; the badge above reads from it, and the files in this folder may be ahead of the last release. This README describes version **1.6.0**, and every version is listed in [CHANGELOG.md](CHANGELOG.md).
 
 You'll need:
 
@@ -255,6 +271,7 @@ setup_app.py          Setup window (packs, configure, verify)
 launcher_app.py       Launcher window
 setup.bat / .sh / .command, launcher.bat / .sh / .command
 _common.bat / .sh     Shared by the start files: finds or downloads Python, installs PySide6
+cdk / cdk.cmd / cdk.py  The cdk command line (macOS and Linux / Windows / the Python entry point)
 devkit/
   packs.py            The packs, with per-system package names. Edit this to add tools.
   installer.py        Detects and installs (winget, MSYS2, Homebrew, apt, dnf, pacman, VS Code)
@@ -273,6 +290,11 @@ devkit/
   signatures.py       Parameter hints: the file's own functions and a table of library functions
   codetools.py        Editing helpers, GCC diagnostics, the assembly cleaner, the vectorisation report
   templates.py        The New file (Ctrl+N) templates
+  buildplan.py        One build (command, output, options), shared by the launcher and cdk
+  cli.py              The cdk commands: run, build, test, watch, bench, compare, asm, vec, debug, exe, new...
+  pick.py             Which file "cdk bv" means: fuzzy matching, the last file per folder, the numbered list
+  fuzzy.py            Fuzzy matching for the Ctrl+K palette and cdk
+  cli_install.py      cdk install-cli / uninstall-cli: the PATH on Windows, macOS and Linux
   fonts/              Inter (SIL Open Font License), used when SF Pro is not installed
 examples/             Test programs in C and C++, four of them draw .bmp images
 docs/USER_GUIDE.md    Everything the apps do: options, run modes, samples, memory, shortcuts

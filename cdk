@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# cdk: the C/C++ DevKit command line (macOS and Linux). Put it on your PATH with:
+#   ./cdk install-cli
+# Works through a link (~/.local/bin/cdk): the real folder is found from the link.
+src="${BASH_SOURCE[0]}"
+while [ -L "$src" ]; do
+    dir="$(cd -P "$(dirname "$src")" && pwd)"
+    src="$(readlink "$src")"
+    case "$src" in /*) ;; *) src="$dir/$src" ;; esac
+done
+ROOT="$(cd -P "$(dirname "$src")" && pwd)"
+
+# First run, or the app was updated: set up Python (messages on stderr, so piping stays clean).
+# The command line does not need a display, so the Qt check is skipped.
+if [ ! -x "$ROOT/.venv/bin/python" ] || ! cmp -s "$ROOT/requirements.txt" "$ROOT/.venv/.deps-ok" 2>/dev/null; then
+    CDEVKIT_NO_QT_CHECK=1 bash "$ROOT/_common.sh" >&2 || exit 1
+fi
+exec "$ROOT/.venv/bin/python" "$ROOT/cdk.py" "$@"
