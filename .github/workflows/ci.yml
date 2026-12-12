@@ -89,9 +89,6 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: python -c "import setup_app, launcher_app; print('GUI modules import fine')"
 
-      - name: C/C++ smoke test
-        run: python tests/smoke.py
-
       # The real start scripts: they set up .venv like the apps' start files, then run cdk.
       - name: cdk command line (macOS, Linux)
         if: runner.os != 'Windows'

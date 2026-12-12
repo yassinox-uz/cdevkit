@@ -263,7 +263,6 @@ Run the tests (189 of them, including GUI tests drawn off screen, so no window o
 
 ```
 QT_QPA_PLATFORM=offscreen python -m unittest discover tests     # PowerShell: $env:QT_QPA_PLATFORM="offscreen"
-python tests/smoke.py                                           # needs GCC, CMake and Ninja
 ```
 
 The GUI tests also measure how long the window stops responding while output floods in and while a 2 400-file folder is scanned, so a freeze shows up as a failing test. CI runs everything on Windows, macOS and Linux with Python 3.10 and 3.13.
@@ -309,7 +308,6 @@ docs/install/         Install guides with plain commands, one per system
 CHANGELOG.md          What changed in each version
 docs/banner.svg       Banner source (banner.png is rendered from it)
 tests/                Unit and off-screen GUI tests: python -m unittest discover tests
-tests/smoke.py        Builds and runs the hello examples with the real toolchain (used by CI)
 .github/workflows/    CI on Windows, macOS and Linux
 ```
 

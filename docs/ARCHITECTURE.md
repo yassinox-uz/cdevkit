@@ -209,7 +209,6 @@ the same name are its overloads, in the order given.
 
 ```
 QT_QPA_PLATFORM=offscreen python -m unittest discover tests     # PowerShell: $env:QT_QPA_PLATFORM="offscreen"
-python tests/smoke.py                                           # the hello examples with the real toolchain
 ```
 
 | File | Covers |
