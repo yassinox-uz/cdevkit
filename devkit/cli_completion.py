@@ -77,8 +77,9 @@ Register-ArgumentCompleter -Native -CommandName cdk, cdk.cmd -ScriptBlock {{
         Where-Object {{ $_.PSIsContainer -or $extensions -contains $_.Extension.ToLower() }} |
         ForEach-Object {{
             $name = Resolve-Path -Relative -LiteralPath $_.FullName
-            if ($name.StartsWith('.\\') -and -not $wordToComplete.StartsWith('.')) {{ $name = $name.Substring(2) }}
-            if ($_.PSIsContainer) {{ $name += '\\' }}
+            # Resolve-Path puts a dot and a slash in front (a backslash on Windows): drop them unless typed
+            if (-not $wordToComplete.StartsWith('.')) {{ $name = $name -replace '^\\.[\\\\/]', '' }}
+            if ($_.PSIsContainer) {{ $name += [System.IO.Path]::DirectorySeparatorChar }}
             $text = if ($name -match '\\s') {{ "'$name'" }} else {{ $name }}
             [System.Management.Automation.CompletionResult]::new($text, $_.Name, 'ProviderItem', $_.FullName)
         }}
