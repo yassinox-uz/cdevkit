@@ -793,6 +793,10 @@ def symbol(name: str, color: str | None = None, size: int = 16) -> QIcon:
         q.drawPath(path((9.5, 3.8), (11.8, 6), (9.5, 8.2)))
         q.drawPath(path((13, 10.5), (4.5, 10.5)))
         q.drawPath(path((6.5, 8.3), (4.2, 10.5), (6.5, 12.7)))
+    elif name == "chevron.right":
+        q.drawPath(path((6, 3.5), (10.5, 8), (6, 12.5)))
+    elif name == "chevron.down":
+        q.drawPath(path((3.5, 6), (8, 10.5), (12.5, 6)))
     q.end()
     return QIcon(pix)
 
@@ -1484,6 +1488,50 @@ class FieldRow(QWidget):
 def section(text: str) -> QLabel:
     """Caption above a Group, small capitals like Apple's grouped lists."""
     return label(text.upper(), "section")
+
+
+class Disclosure(QWidget):
+    """A section caption with an arrow that shows or hides what is under it (`body`), like
+    Finder's "Show more". Settings people rarely change live here, folded away."""
+
+    toggled = Signal(bool)
+
+    def __init__(self, text: str, expanded: bool = False):
+        super().__init__()
+        self._text = text.upper()
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(6)
+        self.header = QWidget()
+        self.header.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.header.setToolTip("Show or hide")
+        self.header.mouseReleaseEvent = self._clicked
+        hl = QHBoxLayout(self.header)
+        hl.setContentsMargins(0, 0, 0, 0)
+        hl.setSpacing(0)
+        self.arrow = QLabel()
+        self.caption = label(self._text, "section")
+        hl.addWidget(self.caption)
+        hl.addWidget(self.arrow)
+        hl.addStretch(1)
+        lay.addWidget(self.header)
+        self.body = QWidget()
+        self.body_layout = QVBoxLayout(self.body)
+        self.body_layout.setContentsMargins(0, 0, 0, 0)
+        self.body_layout.setSpacing(6)
+        lay.addWidget(self.body)
+        self.set_expanded(expanded)
+        theme_events.changed.connect(lambda: self.set_expanded(self.expanded))   # arrow in the new colours
+
+    def _clicked(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.set_expanded(not self.expanded)
+            self.toggled.emit(self.expanded)
+
+    def set_expanded(self, on: bool) -> None:
+        self.expanded = on
+        self.arrow.setPixmap(symbol("chevron.down" if on else "chevron.right", MUTED, 12).pixmap(12, 12))
+        self.body.setVisible(on)
 
 
 # ------------------------------------------------------------ activity view

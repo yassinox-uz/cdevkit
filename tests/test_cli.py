@@ -231,6 +231,21 @@ class EndToEndTests(unittest.TestCase):
         self.assertEqual(self.cdk("list").stdout.split(), ["hello.c"])
         self.assertEqual(self.cdk("new", "hello.c").returncode, 2)     # never replaced without --force
 
+    def test_cmd_prints_the_command_with_shared_headers(self):
+        (self.dir / "CMakeLists.txt").write_text("project(x)\n")
+        (self.dir / "common").mkdir()
+        (self.dir / "common" / "kutil.hpp").write_text("#pragma once\ninline int k() { return 3; }\n")
+        (self.dir / "ex01").mkdir()
+        (self.dir / "ex01" / "exercise.cpp").write_text('#include "kutil.hpp"\nint main() { return k(); }\n')
+        res = self.cdk("cmd", "ex01/exercise.cpp", "-s", "17")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("-std=c++17", res.stdout)
+        self.assertIn("-I" + str(self.dir / "common"), res.stdout)
+        self.assertIn("../common", res.stderr)
+        self.assertFalse((self.dir / "ex01" / "build").exists(), "cmd must not build")
+        res = self.cdk("run", "ex01/exercise.cpp", "-q")      # the header is found: it builds and runs
+        self.assertEqual(res.returncode, 3, res.stderr)
+
     def test_time_limit(self):
         (self.dir / "spin.c").write_text("int main(void) { volatile unsigned long i = 0; for (;;) i++; }\n")
         res = self.cdk("run", "spin", "-t", "0.5")

@@ -54,12 +54,12 @@ bottom of the window: *Build Succeeded*, *Wrong Answer*, *All 3 Tests Passed*.
 
 | To | Do |
 |---|---|
-| Open one file | **Open...** in *Source file*, or `Ctrl+O` |
+| Open one file | **Open** in *File*, or `Ctrl+O` |
 | Open a project folder | **Folder...**, or `Ctrl+Shift+O`. The explorer appears on the left. |
 | Reopen a recent file | **Recent** |
 | Create a file | **New** or `Ctrl+N`, then pick a template (C or C++ program, competitive programming with `.in` / `.out` samples, a class, tests with `assert`...) |
 | Find any file or action | `Ctrl+K` (also `Ctrl+P`): type a few letters of a file name, a run mode, a standard, an option |
-| Edit in VS Code | **VS Code** in *Source file* or in the editor's title bar (opens at the cursor's line) |
+| Edit in VS Code | **VS Code** in *File* or in the editor's title bar (opens at the cursor's line) |
 
 In the explorer, click a file to make it the current one, double-click to open it in VS Code, right-click for
 *Run*, *Run as* (any run mode), *Build* and *Show in file manager*. `build/`, `dist/`, hidden and empty folders
@@ -116,58 +116,70 @@ Files over 3 MB open in VS Code instead.
 
 ## 5. Options
 
-Every option is remembered. The **Command** box shows its effect at once.
+Every option is remembered. The **Command** box under the editor shows its effect at once: the compiler and
+your files stand out, header folders found for you are in the accent colour, and **Copy** puts the exact
+command (full paths) on the clipboard, ready to paste in a terminal. Hover over any row for what it does.
 
-### Language
+### Compiler
 
-| Row | Meaning |
-|---|---|
-| **Language** | C or C++. Chosen for you from the file's extension. |
-| **Standard** | C89 to C23, C++98 to C++26. Standards your GCC is too old for are hidden. |
-| **Optimisation** | `-O0` (no optimisation, best for debugging), `-Og` (light, debug-friendly), `-O2` (fast), `-O3` (fastest, sometimes bigger). |
-
-### Compiler checks
-
-| Switch | Flag | Why |
+| Row | Flag | Meaning |
 |---|---|---|
+| **Language** | | C or C++. Chosen for you from the file's extension. |
+| **Standard** | `-std=...` | C89 to C23, C++98 to C++26. Standards your GCC is too old for are hidden. |
+| **Optimisation** | `-O0` ... `-O3` | `-O0` (no optimisation, best for debugging), `-Og` (light, debug-friendly), `-O2` (fast), `-O3` (fastest, sometimes bigger). |
 | **Warnings** | `-Wall -Wextra -Wpedantic` | Catches many bugs before they run. Keep it on. |
-| **Treat warnings as errors** | `-Werror` | Forces a clean build. |
 | **Debug information** | `-g` | Lets the debugger and the sanitizers show line numbers. |
 | **Memory checks** | `-fsanitize=address,undefined` | See [section 9](#9-memory-checks). Linux and macOS. |
 | **Stop on undefined behaviour** | `-fsanitize=undefined -fsanitize-undefined-trap-on-error` | Overflow and bad shifts stop the program. Works everywhere, Windows included; gives no report, only a stop. |
-| **GNU extensions** | `-std=gnu17` instead of `-std=c17` | GCC's own additions to the language. |
-| **Explain errors in plain English** | (none) | Adds `hint:` lines under errors and crashes. |
-
-### Build
-
-| Row | Meaning |
-|---|---|
-| **Compile every file in the folder** | All `.c` (or all `.cpp`) files of the folder are compiled together: for programs split into several files. |
-| **Static link** | The executable runs on another computer without GCC (Windows and Linux). |
-| **Extra flags** | Anything else for GCC: `-DDEBUG`, `-Iinclude`, `-lm`... |
 
 ### Run
 
 | Row | Shown for | Meaning |
 |---|---|---|
-| **What F5 does** | always | The run mode, see [section 6](#6-run-modes). |
-| **Run again on every save** | always | Each save (here or in VS Code) presses F5 for you. |
-| **Time limit** | Run here, Check, Test all | Stops the program after this many seconds. *None* means no limit. |
-| **Number of runs** | Benchmark, Compare | How many times to run each build. |
+| **F5 runs** | always | The run mode, see [section 6](#6-run-modes). One line under it says what the mode does; hover for more. |
 | **Arguments** | modes that run the program | Passed to `main(argc, argv)`. |
 | **Input** | Run here, Check, Benchmark, Compare | Sent to the program's standard input (`scanf`, `std::cin`). |
 | **Expected output** | Check | What the program should print. |
+| **Time limit** | Run here, Check, Test all | Stops the program after this many seconds. *None* means no limit. |
+| **Number of runs** | Benchmark, Compare | How many times to run each build. |
+| **Run again on every save** | always | Each save (here or in VS Code) presses F5 for you. |
 
-### Editor
+### More options
 
-| Switch | Meaning |
-|---|---|
-| **Suggest names while typing** | The autocomplete list of [section 4](#4-the-editor). |
-| **Show parameter hints** | The card above the cursor while you type a call ([section 4](#4-the-editor)). |
+Folded away under **More options** (click the caption to open it; the launcher remembers):
+
+| Row | Flag | Meaning |
+|---|---|---|
+| **Treat warnings as errors** | `-Werror` | Forces a clean build. |
+| **GNU extensions** | `-std=gnu17` instead of `-std=c17` | GCC's own additions to the language. |
+| **Compile every file in the folder** | | All `.c` (or all `.cpp`) files of the folder are compiled together: for programs split into several files. |
+| **Static link** | `-static` | The executable runs on another computer without GCC (Windows and Linux). |
+| **Explain errors in plain English** | | Adds `hint:` lines under errors and crashes. |
+| **Extra flags** | | Anything else for GCC: `-DDEBUG`, `-lm`, `-march=native`... |
+| **Suggest names while typing** | | The autocomplete list of [section 4](#4-the-editor). |
+| **Parameter hints** | | The card above the cursor while you type a call ([section 4](#4-the-editor)). |
+
+### Headers in another folder
+
+Courses and projects often keep shared headers apart from the exercises:
+
+```text
+course/
+  CMakeLists.txt
+  common/kutil.hpp          <- #include "kutil.hpp"
+  ex01_timing/exercise.cpp
+```
+
+CMake adds `-Icommon`; a single-file build would say *kutil.hpp: No such file or directory*. The launcher and
+`cdk` read your `#include "..."` lines and, for a header that is not next to the file, look in the folders
+around it: its parents up to the project root (a `CMakeLists.txt`, `.git`, `Makefile`...) and their
+subfolders (`common/`, `include/`, `utils/`...). Each folder found becomes an `-I` flag, shown in the
+**Command** box. When the same name exists in two places, the copy closest to your file wins. Add `-I`
+yourself in **Extra flags** only for headers outside the project.
 
 ## 6. Run modes
 
-**What F5 does** picks one of eleven modes. Every mode builds first if anything changed (a source file, an
+**F5 runs** picks one of eleven modes. Every mode builds first if anything changed (a source file, an
 included header, an option, the compiler), and keeps its own executable, so switching modes does not rebuild
 every time.
 
@@ -400,6 +412,7 @@ your program: `cdk run sol -- 5 7`.
 |---|---|---|
 | `run [file]` | `r` | build if something changed, then run in this terminal; the keyboard is the program's input |
 | `build [file]` | `b` | compile now, into `build/` |
+| `cmd [file]` | | print the GCC command without building (`--for exe`, `debug`, `asm`, `vec`: another build's command) |
 | `test [file]` | `t` | every sample (`name.in` / `name.out`, `tests/1.in`...), each with a judge's verdict |
 | `watch [file]` | `w` | rebuild and run on every save (`-T`: test instead); a new save stops the old run |
 | `bench [file]` | | time several runs (`-n`), output hidden |

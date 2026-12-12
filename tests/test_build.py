@@ -135,6 +135,66 @@ class RealDependencyTests(unittest.TestCase):
             self.assertEqual(toolchain.needs_build(out, cmd, "x", [src]), (True, "value.h changed"))
 
 
+class IncludeFolderTests(unittest.TestCase):
+    """A course keeps a shared header in common/ next to the exercise folders (CMake adds -Icommon)."""
+
+    def make(self, root: Path) -> Path:
+        (root / "CMakeLists.txt").write_text("project(x)\n")
+        (root / "common").mkdir()
+        (root / "common" / "kutil.hpp").write_text('#pragma once\n#include "detail/more.hpp"\ninline int k() { return 7; }\n')
+        (root / "common" / "detail").mkdir()
+        (root / "common" / "detail" / "more.hpp").write_text("#pragma once\n")
+        (root / "ex01").mkdir()
+        (root / "ex01" / "local.hpp").write_text("#pragma once\n")
+        src = root / "ex01" / "exercise.cpp"
+        src.write_text('#include <cstdio>\n#include "kutil.hpp"\n#include "local.hpp"\n'
+                       'int main() { std::printf("%d\\n", k()); }\n')
+        return src
+
+    def test_finds_the_shared_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            src = self.make(root)
+            self.assertEqual(toolchain.find_include_dirs_uncached([src]), [root / "common"])
+
+    def test_nothing_when_headers_are_next_to_the_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "a.cpp"
+            (Path(tmp) / "a.hpp").write_text("")
+            src.write_text('#include "a.hpp"\n#include "missing.hpp"\nint main(){}\n')
+            self.assertEqual(toolchain.find_include_dirs_uncached([src]), [])
+
+    def test_closest_copy_wins(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            src = self.make(root)
+            (root / "other").mkdir()
+            (root / "other" / "deep").mkdir()
+            (root / "other" / "deep" / "kutil.hpp").write_text("")
+            self.assertEqual(toolchain.find_include_dirs_uncached([src])[0], root / "common")
+
+    def test_flag_is_in_the_command(self):
+        from devkit.buildplan import plan_for
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            src = self.make(root)
+            plan = plan_for(src, "here", "g++", [src], toolchain.BuildOptions())
+            self.assertIn(f"-I{root / 'common'}", plan.cmd)
+            self.assertIn(f"-I{root / 'common'}", toolchain.dependency_command("g++", [src], plan.opts))
+
+    @unittest.skipUnless(HAS_GCC, "gcc not installed")
+    def test_builds_with_gcc(self):
+        from devkit.buildplan import plan_for
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            src = self.make(root)
+            plan = plan_for(src, "here", toolchain.find_compiler("cpp"), [src], toolchain.BuildOptions())
+            plan.out.parent.mkdir()
+            r = subprocess.run(plan.cmd, cwd=plan.cwd, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(subprocess.run([str(plan.out)], capture_output=True, text=True).stdout.strip(), "7")
+
+
 class WindowsRunScriptTests(unittest.TestCase):
     def test_special_characters_stay_literal(self):
         exe = Path("C:/My Code/build/a.exe")     # str() gives backslashes on Windows, slashes elsewhere

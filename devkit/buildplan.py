@@ -7,7 +7,7 @@ Pure logic, no Qt.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from . import system, toolchain
@@ -30,7 +30,12 @@ class Plan:
 
 def plan_for(file: Path, mode: str, compiler: str, sources: list[Path], opts: toolchain.BuildOptions) -> Plan:
     """The build for run mode `mode`: the normal one, the standalone one (dist/), the debug
-    one, or a compile to assembly / with the vectorisation report."""
+    one, or a compile to assembly / with the vectorisation report.
+    Headers kept in a folder near the file (common/, include/, ...) are found and added as -I."""
+    if not opts.include_dirs:
+        dirs = toolchain.find_include_dirs(sources or [file])
+        if dirs:
+            opts = replace(opts, include_dirs=tuple(str(d) for d in dirs))
     if mode in ("exe", "exe_run"):
         opts, out = toolchain.standalone_options(opts), toolchain.standalone_path(file)
     elif mode == "debug":

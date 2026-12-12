@@ -368,6 +368,49 @@ class _Limit:
             self._timer.cancel()
 
 
+def command_tokens(cmd: list[str], folder: Path) -> list[tuple[str, str]]:
+    """The GCC command as (kind, text) pairs, paths shown relative to the file's folder
+    (-I../common, build/a.exe). kind: compiler, file, include, flag."""
+    def rel(path: str) -> str:
+        try:
+            r = os.path.relpath(path, folder)
+        except ValueError:                        # another drive on Windows
+            return path
+        return path if r.startswith(".." + os.sep + ".." + os.sep + "..") else r.replace(os.sep, "/")
+
+    out: list[tuple[str, str]] = [("compiler", Path(cmd[0]).stem)]
+    after_o = False
+    for c in cmd[1:]:
+        if c == "-fdiagnostics-color=never":       # for the Output panel, not a choice of yours
+            continue
+        if after_o:
+            out.append(("file", rel(c)))
+            after_o = False
+        elif c == "-o":
+            out.append(("flag", c))
+            after_o = True
+        elif c.startswith("-I") and len(c) > 2:
+            out.append(("include", "-I" + rel(c[2:])))
+        elif not c.startswith("-") and Path(c).suffix:
+            out.append(("file", rel(c)))
+        else:
+            out.append(("flag", c))
+    return [(k, system.format_cmd([t])) for k, t in out]
+
+
+def command_html(tokens: list[tuple[str, str]]) -> str:
+    """The command in colour: the compiler and the files stand out, the flags stay quiet."""
+    import html
+    colour = {"compiler": ui.TEXT, "file": ui.TEXT, "include": ui.ACCENT, "flag": ui.MUTED}
+    parts = []
+    for kind, text in tokens:
+        weight = "font-weight:600;" if kind in ("compiler", "file") else ""
+        # A word joiner after / and - : Qt would otherwise break "build/a.exe" across two lines.
+        body = html.escape(text).replace("/", "/\u2060").replace("-", "-\u2060")
+        parts.append(f'<span style="color:{colour[kind]};{weight}">{body}</span>')
+    return " ".join(parts)
+
+
 class LauncherWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -524,17 +567,18 @@ class LauncherWindow(QMainWindow):
         self.checks: dict[str, QCheckBox] = {}
         self.switch_rows: dict[str, ui.SwitchRow] = {}
 
-        def switch(g: ui.Group, key: str, title: str, detail: str, default: bool, tip: str = "") -> ui.SwitchRow:
-            r = ui.SwitchRow(title, detail, bool(s.get(key, default)), tip)
+        def switch(g: ui.Group, key: str, title: str, tip: str, default: bool) -> ui.SwitchRow:
+            """One line per switch: what it does in detail is in the tooltip, not under it."""
+            r = ui.SwitchRow(title, "", bool(s.get(key, default)), tip)
             self.checks[key] = r.box
             self.switch_rows[key] = r
             g.add(r)
             return r
 
         # ---- file
-        g = group("Source file")
-        self.file_label = ui.label("No file selected", "rowtitle", wrap=True)
-        self.file_dir = ui.label("Open a file or a folder to start.", "rowdetail", wrap=True)
+        g = group("File")
+        self.file_label = ui.label("No file selected", "rowtitle")
+        self.file_dir = ui.label("Open a file or a folder to start.", "rowdetail")
         head = QWidget()
         head.setObjectName("grouprow")
         hl = QVBoxLayout(head)
@@ -547,14 +591,14 @@ class LauncherWindow(QMainWindow):
         self.recent_btn.setProperty("hasmenu", True)
         self.recent_menu = QMenu(self)
         self.recent_btn.setMenu(self.recent_menu)
-        buttons = ui.row(ui.button("Open...", self.browse, flat=True), ui.button("Folder...", self.browse_folder, flat=True),
+        buttons = ui.row(ui.button("Open", self.browse, flat=True), ui.button("Folder", self.browse_folder, flat=True),
                          self.recent_btn, ui.button("VS Code", self.edit_in_vscode, flat=True), spacing=0)
         buttons.layout().setContentsMargins(6, 4, 6, 4)
         g.add(buttons)
         self._fill_recent()
 
-        # ---- language
-        g = group("Language")
+        # ---- compiler: language, standard, optimisation, the checks people switch often
+        g = group("Compiler")
         lang = s.get("language", "cpp")
         self.lang = ui.Segmented(["C", "C++"], LANG_LABEL[lang])
         g.add(ui.FieldRow("Language", self.lang))
@@ -564,33 +608,20 @@ class LauncherWindow(QMainWindow):
         self.std.setMinimumWidth(110)
         g.add(ui.FieldRow("Standard", self.std))
         self.opt = ui.Segmented(toolchain.OPTIMISATIONS, s.get("optimisation", "-O0"))
-        g.add(ui.FieldRow("Optimisation", self.opt, "-O0 to debug, -O2 for speed", stacked=True))
-
-        # ---- checks
-        g = group("Compiler checks")
-        switch(g, "warnings", "Warnings", "-Wall -Wextra -Wpedantic", True)
-        switch(g, "werror", "Treat warnings as errors", "-Werror", False)
-        switch(g, "debug", "Debug information", "-g", True)
-        mem = switch(g, "sanitize", "Memory checks", "AddressSanitizer and UBSan: out-of-bounds, use after free, "
-                     "leaks, overflow, with the line", False,
-                     "The program runs about twice as slow, and stops at the first memory error with a report.")
+        opt_row = g.add(ui.FieldRow("Optimisation", self.opt, stacked=True))
+        opt_row.setToolTip("-O0 to debug (every line runs as written), -O2 or -O3 for speed.")
+        switch(g, "warnings", "Warnings", "-Wall -Wextra -Wpedantic: GCC points out likely mistakes.", True)
+        switch(g, "debug", "Debug information", "-g: the debugger and crash reports can show your lines.", True)
+        mem = switch(g, "sanitize", "Memory checks",
+                     "AddressSanitizer and UBSan (-fsanitize=address,undefined): out-of-bounds, use after free, "
+                     "leaks and overflow stop the program with the line. About twice as slow.", False)
         if not toolchain.sanitizers_supported():
             mem.box.setChecked(False)
-            mem.set_enabled(False, "Not available with MinGW GCC on Windows. Use 'Stop on undefined behaviour'.")
-        switch(g, "ub_trap", "Stop on undefined behaviour", "Overflow and bad shifts stop the program", False,
-               "Overflow, bad shifts and similar bugs stop the program instead of giving wrong results.")
-        switch(g, "gnu", "GNU extensions", "gnu17 instead of c17", False)
-        switch(g, "hints", "Explain errors in plain English", "A hint line under each problem", True,
-               "After a failed build or a crash, a hint line says what the message means and the usual fix.")
-
-        # ---- build
-        g = group("Build")
-        switch(g, "whole_folder", "Compile every file in the folder", "For programs split into several files", False)
-        if not system.IS_MAC:                     # macOS does not allow fully static executables
-            switch(g, "static", "Static link", "The executable runs without GCC installed", False)
-        self.extra = QLineEdit(s.get("extra_flags", ""))
-        self.extra.setPlaceholderText("-DDEBUG -Iinclude")
-        g.add(ui.FieldRow("Extra flags", self.extra, stacked=True))
+            mem.set_enabled(False)
+            mem.setToolTip("Not available with MinGW GCC on Windows: use 'Stop on undefined behaviour'.")
+        switch(g, "ub_trap", "Stop on undefined behaviour",
+               "-fsanitize=undefined (trap): overflow, bad shifts and similar bugs stop the program "
+               "instead of giving wrong results.", False)
 
         # ---- run
         g = group("Run")
@@ -600,25 +631,8 @@ class LauncherWindow(QMainWindow):
             self.mode_box.addItem(toolchain.MODE_TEXT[key], key)
         saved = s.get("run_mode") or ("terminal" if s.get("external") else "here")   # 1.3.0 had a checkbox
         self.mode_box.setCurrentIndex(toolchain.MODE_KEYS.index(saved) if saved in toolchain.MODE_KEYS else 0)
-        self.mode_row = g.add(ui.FieldRow("What F5 does", self.mode_box, " ", stacked=True))
+        self.mode_row = g.add(ui.FieldRow("F5 runs", self.mode_box, " ", stacked=True))
         self.mode_help = self.mode_row.detail
-        switch(g, "run_on_save", "Run again on every save", "Ctrl+S here or a save in VS Code", False,
-               "Each time the file is saved (here with Ctrl+S, or in VS Code), F5 is pressed for you.")
-
-        self.limit_box = ui.SpinBox()
-        self.limit_box.setRange(0, 600)
-        self.limit_box.setSuffix(" s")
-        self.limit_box.setSpecialValueText("None")
-        self.limit_box.setValue(int(s.get("time_limit", 0)))
-        self.limit_box.setFixedWidth(96)
-        self.limit_box.setToolTip("Stop the program after this many seconds and report 'time limit exceeded'.")
-        self.limit_row = g.add(ui.FieldRow("Time limit", self.limit_box, "Stops endless loops"))
-
-        self.runs_box = ui.SpinBox()
-        self.runs_box.setRange(2, 1000)
-        self.runs_box.setValue(int(s.get("bench_runs", 10)))
-        self.runs_box.setFixedWidth(96)
-        self.runs_row = g.add(ui.FieldRow("Number of runs", self.runs_box))
 
         self.args = QLineEdit(s.get("args", ""))
         self.args.setPlaceholderText("arg1 arg2")
@@ -626,24 +640,67 @@ class LauncherWindow(QMainWindow):
 
         self.stdin_box = QPlainTextEdit()
         self.stdin_box.setFont(ui.mono_font())
-        self.stdin_box.setFixedHeight(70)
+        self.stdin_box.setFixedHeight(60)
         self.stdin_box.setPlaceholderText("4 8 15 16 23 42")
         self.stdin_row = g.add(ui.FieldRow("Input", self.stdin_box, stacked=True))
         self.stdin_label = self.stdin_row.label
 
         self.expected_box = QPlainTextEdit()
         self.expected_box.setFont(ui.mono_font())
-        self.expected_box.setFixedHeight(70)
-        self.expected_box.setPlaceholderText("Empty: uses <name>.out or <name>.ans next to the file")
+        self.expected_box.setFixedHeight(60)
+        self.expected_box.setPlaceholderText("Empty: <name>.out or <name>.ans")
         self.expected_row = g.add(ui.FieldRow("Expected output", self.expected_box, stacked=True))
         self.expected_label = self.expected_row.label
 
-        # ---- editor
-        g = group("Editor")
-        switch(g, "autocomplete", "Suggest names while typing", "Keywords, the standard library and your names; "
-               "Tab or Enter accepts, Ctrl+Space asks", True)
-        switch(g, "param_hints", "Show parameter hints", "Above the cursor while you type a call: printf(, "
-               "std::sort(, your own functions. Ctrl+Shift+Space asks", True)
+        self.limit_box = ui.SpinBox()
+        self.limit_box.setRange(0, 600)
+        self.limit_box.setSuffix(" s")
+        self.limit_box.setSpecialValueText("None")
+        self.limit_box.setValue(int(s.get("time_limit", 0)))
+        self.limit_box.setFixedWidth(96)
+        self.limit_row = g.add(ui.FieldRow("Time limit", self.limit_box))
+        self.limit_row.setToolTip("Stop the program after this many seconds and report 'time limit exceeded'.")
+
+        self.runs_box = ui.SpinBox()
+        self.runs_box.setRange(2, 1000)
+        self.runs_box.setValue(int(s.get("bench_runs", 10)))
+        self.runs_box.setFixedWidth(96)
+        self.runs_row = g.add(ui.FieldRow("Number of runs", self.runs_box))
+
+        switch(g, "run_on_save", "Run again on every save",
+               "Each time the file is saved (here with Ctrl+S, or in VS Code), F5 is pressed for you.", False)
+
+        # ---- more: what people set once, folded away
+        lay.addSpacing(10)
+        self.more = ui.Disclosure("More options", bool(s.get("more_options", False)))
+        self.more.toggled.connect(lambda _on: self.save_soon())
+        lay.addWidget(self.more)
+        more = ui.Group()
+        self.more.body_layout.addWidget(more)
+        self.groups.append(more)
+        switch(more, "werror", "Treat warnings as errors", "-Werror: a warning stops the build.", False)
+        switch(more, "gnu", "GNU extensions", "gnu17 instead of c17, gnu++20 instead of c++20.", False)
+        switch(more, "whole_folder", "Compile every file in the folder",
+               "For programs split into several .c or .cpp files.", False)
+        if not system.IS_MAC:                     # macOS does not allow fully static executables
+            switch(more, "static", "Static link", "-static: the executable runs on a PC without GCC.", False)
+        switch(more, "hints", "Explain errors in plain English",
+               "After a failed build or a crash, a hint line says what the message means and the usual fix.", True)
+        self.extra = QLineEdit(s.get("extra_flags", ""))
+        self.extra.setPlaceholderText("-DDEBUG -lm")
+        extra_row = more.add(ui.FieldRow("Extra flags", self.extra, stacked=True))
+        extra_row.setToolTip("Added to every build. Headers in a folder near the file (common/, include/...) "
+                             "are found without -I.")
+        self.more.body_layout.addSpacing(10)
+        self.more.body_layout.addWidget(ui.section("Editor"))
+        editor = ui.Group()
+        self.more.body_layout.addWidget(editor)
+        self.groups.append(editor)
+        switch(editor, "autocomplete", "Suggest names while typing",
+               "Keywords, the standard library and your names; Tab or Enter accepts, Ctrl+Space asks.", True)
+        switch(editor, "param_hints", "Parameter hints",
+               "Above the cursor while you type a call: printf(, std::sort(, your own functions. "
+               "Ctrl+Shift+Space asks.", True)
         lay.addStretch(1)
 
         scroll = QScrollArea()
@@ -673,13 +730,19 @@ class LauncherWindow(QMainWindow):
         lay.setSpacing(10)
 
         prev, prev_lay = ui.card()
-        prev_lay.setContentsMargins(14, 10, 14, 12)
-        prev_lay.addWidget(ui.label("COMMAND", "caps"))
-        self.preview = ui.label("", "muted", wrap=True)
+        prev_lay.setContentsMargins(14, 8, 8, 12)
+        prev_lay.setSpacing(4)
+        self.b_copy_cmd = ui.button("Copy", self._copy_command, flat=True)
+        self.b_copy_cmd.setToolTip("Copy the full command, ready to paste in a terminal")
+        prev_lay.addWidget(ui.row(ui.label("COMMAND", "caps"), "stretch", self.b_copy_cmd, stretch_end=False))
+        self.preview = ui.label("", None, wrap=True)
         self.preview.setFont(ui.mono_font(9))
+        self.preview.setTextFormat(Qt.TextFormat.RichText)
         self.preview.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.preview_plain = ""                   # the command as shown, without the colours
         prev_lay.addWidget(self.preview)
         lay.addWidget(prev)
+        ui.theme_events.changed.connect(lambda: self._update_preview(force=True))
 
         out_frame, self.console = ui.console_panel("Output  (double-click an error to open it)")
         lay.addWidget(out_frame, 1)
@@ -740,7 +803,8 @@ class LauncherWindow(QMainWindow):
 
     def _mode_changed(self, *_) -> None:
         mode = self.mode()
-        self.mode_help.setText(toolchain.MODE_HELP[mode])
+        self.mode_help.setText(toolchain.MODE_SHORT.get(mode, ""))
+        self.mode_row.setToolTip(toolchain.MODE_HELP[mode])
         self.b_run.setText(" " + toolchain.MODE_BUTTON[mode])
         self.b_run.setToolTip(f"{toolchain.MODE_HELP[mode]}  (F5)")
         uses_input = mode in ("here", "check", "bench", "compare")
@@ -780,16 +844,26 @@ class LauncherWindow(QMainWindow):
             self._sources_key, self._sources_val = key, toolchain.collect_sources(self.file, True)
         return self._sources_val
 
-    def _update_preview(self, *_):
+    def _update_preview(self, *_, force: bool = False):
         plan = self._command(self.mode()) if hasattr(self, "mode_box") else self._command()
         if not plan:
-            self.preview.setText("Open a file to see the GCC command.")
+            self.preview_plain = ""
+            self.preview.setText(f'<span style="color:{ui.MUTED}">Open a file to see the GCC command.</span>')
+            self.b_copy_cmd.setEnabled(False)
             return
-        prefix = str(self.file.parent) + os.sep
-        shown = [Path(plan.cmd[0]).name] + [c[len(prefix):] if c.startswith(prefix) else c for c in plan.cmd[1:]]
-        text = system.format_cmd(shown)
-        if text != self.preview.text():           # an unchanged label is not laid out again
-            self.preview.setText(text)
+        self.b_copy_cmd.setEnabled(True)
+        shown = command_tokens(plan.cmd, self.file.parent)
+        text = " ".join(t for _, t in shown)
+        if text == self.preview_plain and not force:   # an unchanged label is not laid out again
+            return
+        self.preview_plain = text
+        self.preview.setText(command_html(shown))
+
+    def _copy_command(self) -> None:
+        plan = self._command(self.mode())
+        if plan:
+            QApplication.clipboard().setText(system.format_cmd(plan.cmd))
+            self.hud.show_message("Command Copied")
 
     # ------------------------------------------------------------- files
     def browse(self) -> None:
@@ -838,7 +912,10 @@ class LauncherWindow(QMainWindow):
         self.file_label.setProperty("role", None)
         self.file_label.style().unpolish(self.file_label)
         self.file_label.style().polish(self.file_label)
-        self.file_dir.setText(str(path.parent))
+        folder = str(path.parent)
+        width = 320                               # the panel is fixed-width: a long path is shortened in the middle
+        self.file_dir.setText(self.file_dir.fontMetrics().elidedText(folder, Qt.TextElideMode.ElideMiddle, width))
+        self.file_dir.setToolTip(folder)
         self.activity.set_file(path.name)
         recent = [str(path)] + [r for r in self.settings.get("recent", []) if r != str(path)]
         self.settings.set("recent", recent[:8])
@@ -1679,6 +1756,7 @@ class LauncherWindow(QMainWindow):
         s.set("run_mode", self.mode())
         s.set("bench_runs", self.runs_box.value())
         s.set("time_limit", self.limit_box.value())
+        s.set("more_options", self.more.expanded)
         if hasattr(self, "splitter"):
             s.set("split", self.splitter.sizes())
         s.save()

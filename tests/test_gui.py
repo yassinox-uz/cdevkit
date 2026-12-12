@@ -417,10 +417,30 @@ class LauncherWindowTests(unittest.TestCase):
         self.source("p.cpp", "int main(){}\n")
         self.window.checks["werror"].setChecked(True)
         self.window.extra.setText("-DLOCAL")
-        preview = self.window.preview.text()
+        preview = self.window.preview_plain
         self.assertIn("-Werror", preview)
         self.assertIn("-DLOCAL", preview)
         self.assertIn("p.cpp", preview)
+        self.assertIn("-Werror", self.window.preview.text().replace("\u2060", ""))      # the coloured label shows the same
+
+    def test_command_tokens_are_relative(self):
+        import launcher_app
+        folder = Path("/work/course/ex01").resolve()
+        cmd = [str(Path("/opt/gcc/bin/g++")), "-std=c++20", f"-I{folder.parent / 'common'}",
+               str(folder / "a.cpp"), "-o", str(folder / "build" / "a")]
+        tokens = launcher_app.command_tokens(cmd, folder)
+        self.assertEqual(tokens[0], ("compiler", "g++"))
+        self.assertIn(("include", "-I../common"), tokens)
+        self.assertIn(("file", "a.cpp"), tokens)
+        self.assertIn(("file", "build/a"), tokens)
+        self.assertIn("-I../common", launcher_app.command_html(tokens).replace("\u2060", ""))
+
+    def test_more_options_fold(self):
+        more = self.window.more
+        was = more.expanded
+        more.set_expanded(not was)
+        self.assertEqual(more.body.isHidden(), was)
+        more.set_expanded(was)
 
 
     # ------------------------------------------------------------ 1.4.0
@@ -467,8 +487,8 @@ class LauncherWindowTests(unittest.TestCase):
     def test_standalone_executable_goes_to_dist(self):
         self.source("tool.c", '#include <stdio.h>\nint main(void){puts("standalone");return 0;}\n')
         self.set_mode("exe")
-        self.assertIn("-O2", self.window.preview.text())
-        self.assertNotIn(" -g ", self.window.preview.text())
+        self.assertIn("-O2", self.window.preview_plain)
+        self.assertNotIn(" -g ", self.window.preview_plain)
         out = self.run_and_wait()
         exe = toolchain.standalone_path(self.dir / "tool.c")
         self.assertTrue(exe.is_file(), out)
@@ -767,7 +787,7 @@ class LauncherWindowTests(unittest.TestCase):
                                "p[4] = 1;\nreturn 0;}\n")
         self.window.checks["sanitize"].setChecked(True)
         try:
-            self.assertIn("-fsanitize=address,undefined", self.window.preview.text())
+            self.assertIn("-fsanitize=address,undefined", self.window.preview_plain)
             out = self.run_and_wait()
         finally:
             self.window.checks["sanitize"].setChecked(False)
@@ -845,6 +865,7 @@ class LauncherWindowTests(unittest.TestCase):
 
     def test_switch_rows_toggle_and_build_hud(self):
         from PySide6.QtTest import QTest
+        self.window.more.set_expanded(True)          # werror lives under More options
         row = self.window.switch_rows["werror"]
         before = row.box.isChecked()
         QTest.mouseClick(row.label, Qt.MouseButton.LeftButton)

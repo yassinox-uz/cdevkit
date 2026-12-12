@@ -187,7 +187,10 @@ def compile_plan(ctx: Context, plan: Plan, quiet: bool = False) -> bool:
     if getattr(ctx.args, "verbose", False):
         note("$ " + system.format_cmd(plan.cmd))
     elif not quiet:
-        note(f"Building {plan.file.name}  ({plan.opts.standard}, {plan.opts.optimisation})")
+        extra = ""
+        if plan.opts.include_dirs:
+            extra = ", headers from " + ", ".join(_rel(Path(d), plan.cwd) for d in plan.opts.include_dirs)
+        note(f"Building {plan.file.name}  ({plan.opts.standard}, {plan.opts.optimisation}{extra})")
     seen: list[str] = []
 
     def log(line: str) -> None:
@@ -417,6 +420,27 @@ def cmd_run(args: argparse.Namespace) -> int:
     if stdin and not stdin.is_file():
         raise CliError(f"no input file {stdin}")
     return run_interactive(ctx, plan.out, args.program_args, stdin, time_limit(args, ctx), args.quiet)
+
+
+def _rel(path: Path, folder: Path) -> str:
+    try:
+        return os.path.relpath(path, folder).replace(os.sep, "/")
+    except ValueError:                        # another drive on Windows
+        return str(path)
+
+
+CMD_MODES = {"run": "here", "exe": "exe", "debug": "debug", "asm": "asm", "vec": "vec"}
+
+
+def cmd_cmd(args: argparse.Namespace) -> int:
+    """The GCC command cdk (and F5 in the launcher) would run, on stdout, ready to paste."""
+    ctx = context(args)
+    plan = ctx.plan(CMD_MODES[args.mode])
+    print(system.format_cmd(plan.cmd))
+    if plan.opts.include_dirs:
+        note("-I added for headers found in: " + ", ".join(_rel(Path(d), plan.cwd) for d in plan.opts.include_dirs))
+    note(f"(run it from {plan.cwd})")
+    return 0
 
 
 def cmd_build(args: argparse.Namespace) -> int:
@@ -825,6 +849,7 @@ def build_parser() -> argparse.ArgumentParser:
                 "  cdk r -O2 -s 17 sol     run sol.cpp built with -O2 -std=c++17\n"
                 "  cdk test                judge every sample (1.in/1.out, tests/...)\n"
                 "  cdk watch -T            re-test on every save\n"
+                "  cdk cmd sol             print the GCC command for sol.cpp\n"
                 "Everything after -- goes to your program. Messages go to stderr, the program's output to stdout."))
     parser.add_argument("-V", "--version", action="version", version=f"{PROG} {__version__}")
     parser.add_argument("--color", choices=("auto", "always", "never"), default="auto", help=argparse.SUPPRESS)
@@ -842,6 +867,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = add("build", cmd_build, "compile only (always), into build/", ("b",))
     _file_arg(p); _build_opts(p)
+
+    p = add("cmd", cmd_cmd, "print the GCC command, without building")
+    _file_arg(p); _build_opts(p)
+    p.add_argument("--for", dest="mode", choices=sorted(CMD_MODES), default="run",
+                   help="the command of another build: exe, debug, asm, vec (default: run)")
 
     p = add("test", cmd_test, "run every sample and give each a judge's verdict", ("t",))
     _file_arg(p); _build_opts(p)

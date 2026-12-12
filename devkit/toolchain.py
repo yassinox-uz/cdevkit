@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import re
 import shlex
 import statistics
 import subprocess
@@ -47,6 +49,7 @@ class BuildOptions:
     strip: bool = False            # -s: drop symbols, a smaller executable
     static_runtime: bool = False   # -static-libgcc (-static-libstdc++): where -static is not allowed
     sanitize: bool = False         # AddressSanitizer + UndefinedBehaviorSanitizer (Linux, macOS)
+    include_dirs: tuple[str, ...] = ()  # -I folders found by find_include_dirs
 
 
 # Before a standard is final, GCC only accepts its draft name.
@@ -150,6 +153,141 @@ def collect_sources(main: Path, whole_folder: bool) -> list[Path]:
     return files or [main]
 
 
+
+# ------------------------------------------------------------------ include folders
+# A course or project often keeps shared headers next to the exercises:
+#     course/common/kutil.hpp      course/ex01/exercise.cpp: #include "kutil.hpp"
+# CMake adds -Icommon; a one-file build does not. find_include_dirs reads the quoted
+# #include lines and looks for each missing header in the folders around the file.
+
+_QUOTED_INCLUDE = re.compile(r'^\s*#\s*include\s*"([^"]+)"', re.M)
+_SKIP_DIRS = {"build", "dist", ".git", ".svn", ".vs", ".vscode", ".idea", "node_modules", "__pycache__",
+              ".cache", "out", "cmake-build-debug", "cmake-build-release", "venv", ".venv"}
+_PROJECT_MARKERS = ("CMakeLists.txt", ".git", "Makefile", "meson.build", ".clangd", "compile_flags.txt")
+_HEADER_EXTENSIONS = {".h", ".hh", ".hpp", ".hxx", ".h++", ".inl", ".ipp", ".tpp", ".inc"}
+
+
+def _quoted_includes(path: Path) -> list[str]:
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            text = f.read(400_000)
+    except OSError:
+        return []
+    return _QUOTED_INCLUDE.findall(text)
+
+
+def _search_roots(folder: Path, levels: int) -> list[Path]:
+    """The folder and its parents, up to the project root (a CMakeLists.txt, .git, ...)
+    or `levels` steps up, whichever comes first. Never the home folder or a drive root."""
+    roots, here = [], folder
+    home = Path.home()
+    for _ in range(levels + 1):
+        if here == home or here.parent == here:
+            break
+        roots.append(here)
+        if any((here / m).exists() for m in _PROJECT_MARKERS):
+            break
+        here = here.parent
+    return roots
+
+
+def _header_index(roots: list[Path], max_depth: int = 4, max_files: int = 20_000) -> dict[str, list[Path]]:
+    """Header file name -> the files with that name under `roots` (shallow, bounded walk)."""
+    index: dict[str, list[Path]] = {}
+    seen_dirs: set[Path] = set()
+    count = 0
+    for root in roots:
+        base_depth = len(root.parts)
+        for dirpath, dirnames, filenames in os.walk(root):
+            here = Path(dirpath)
+            if here in seen_dirs:
+                dirnames[:] = []
+                continue
+            seen_dirs.add(here)
+            if len(here.parts) - base_depth >= max_depth:
+                dirnames[:] = []
+            dirnames[:] = sorted(d for d in dirnames if d not in _SKIP_DIRS and not d.startswith("."))
+            for name in filenames:
+                if Path(name).suffix.lower() in _HEADER_EXTENSIONS:
+                    index.setdefault(name.lower(), []).append(here / name)
+                    count += 1
+            if count > max_files:
+                return index
+    return index
+
+
+_INCLUDE_CACHE: dict[tuple, tuple[float, list[Path]]] = {}
+_INCLUDE_CACHE_SECONDS = 20.0
+
+
+def find_include_dirs(sources: list[Path], levels: int = 2) -> list[Path]:
+    """find_include_dirs_uncached, remembered while the sources are unchanged (for up to
+    20 s, so a header added to common/ is still noticed). The launcher asks on every keystroke."""
+    import time
+    key_parts = []
+    for src in sources:
+        try:
+            key_parts.append((str(src), Path(src).stat().st_mtime_ns))
+        except OSError:
+            key_parts.append((str(src), 0))
+    key = (tuple(key_parts), levels)
+    now = time.monotonic()
+    hit = _INCLUDE_CACHE.get(key)
+    if hit and now - hit[0] < _INCLUDE_CACHE_SECONDS:
+        return list(hit[1])
+    dirs = find_include_dirs_uncached(sources, levels)
+    if len(_INCLUDE_CACHE) > 64:
+        _INCLUDE_CACHE.clear()
+    _INCLUDE_CACHE[key] = (now, dirs)
+    return list(dirs)
+
+
+def find_include_dirs_uncached(sources: list[Path], levels: int = 2) -> list[Path]:
+    """Folders to pass as -I so that every quoted #include of `sources` (and of the
+    headers they pull in) is found. Empty when everything is already next to the file.
+
+    A header is looked for in the folders around the first source: its parents up to
+    the project root, and their subfolders (common/, include/, ...). When a name exists
+    in several places, the copy closest to the source wins."""
+    if not sources:
+        return []
+    main = Path(sources[0]).resolve()
+    found: list[Path] = []
+    index: dict[str, list[Path]] | None = None
+    queue = [Path(s).resolve() for s in sources]
+    done: set[Path] = set()
+    while queue:
+        current = queue.pop(0)
+        if current in done or len(done) > 200:
+            continue
+        done.add(current)
+        for name in _quoted_includes(current):
+            rel = Path(name)
+            hit = next((d / rel for d in (current.parent, main.parent, *found) if (d / rel).is_file()), None)
+            if hit is None:
+                if index is None:
+                    index = _header_index(_search_roots(main.parent, levels))
+                candidates = [c for c in index.get(rel.name.lower(), [])
+                              if c.name == rel.name and c.as_posix().endswith(rel.as_posix())]
+                if not candidates:
+                    continue
+                # Closest to the source: the most shared leading folders, then the shortest path.
+                def score(c: Path) -> tuple[int, int]:
+                    shared = len(os.path.commonpath([c.parent, main.parent]).split(os.sep))
+                    return (-shared, len(c.parts))
+                hit = min(candidates, key=score)
+                folder = hit
+                for _ in rel.parts:
+                    folder = folder.parent
+                if folder not in found:
+                    found.append(folder)
+            queue.append(hit.resolve())
+    return found
+
+
+def include_flags(opts: BuildOptions) -> list[str]:
+    return [f"-I{d}" for d in opts.include_dirs]
+
 def output_path(main: Path) -> Path:
     suffix = ".exe" if system.IS_WINDOWS else ""
     return main.parent / "build" / (main.stem + suffix)
@@ -205,6 +343,7 @@ def build_command(compiler: str, sources: list[Path], output: Path, opts: BuildO
     if opts.strip and not system.IS_MAC:       # Apple's linker rejects -s
         cmd.append("-s")
     cmd.append("-fdiagnostics-color=never")
+    cmd += include_flags(opts)
     cmd += split_flags(opts.extra_flags)
     cmd += [str(s) for s in sources]
     cmd += ["-o", str(output)]
@@ -224,7 +363,8 @@ def stamp_path(output: Path) -> Path:
 
 def dependency_command(compiler: str, sources: list[Path], opts: BuildOptions) -> list[str]:
     """GCC command that lists the user headers the sources include (-MM skips system headers)."""
-    return [compiler, std_flag(opts), *split_flags(opts.extra_flags), "-MM", *[str(s) for s in sources]]
+    return [compiler, std_flag(opts), *include_flags(opts), *split_flags(opts.extra_flags), "-MM",
+            *[str(s) for s in sources]]
 
 
 def parse_depfile(text: str) -> list[str]:
@@ -352,6 +492,20 @@ MODE_KEYS = [m[0] for m in RUN_MODES]
 MODE_TEXT = {m[0]: m[1] for m in RUN_MODES}
 MODE_BUTTON = {m[0]: m[2] for m in RUN_MODES}
 MODE_HELP = {m[0]: m[3] for m in RUN_MODES}
+# One line under the menu; MODE_HELP is the tooltip.
+MODE_SHORT = {
+    "here": "Output panel; the Input box goes to stdin.",
+    "terminal": "Its own window, for scanf / std::cin as it goes.",
+    "exe": "Optimised, static, into dist/. Nothing runs.",
+    "exe_run": "Into dist/, then started on its own.",
+    "tests": "Every <name>.in / .out sample, with a verdict.",
+    "check": "Compares the output with the expected one.",
+    "bench": "Several runs, output hidden: fastest, median, slowest.",
+    "compare": "Timed at -O0, -O2 and -O3.",
+    "debug": "A -O0 -g copy in GDB / LLDB.",
+    "asm": "Each source line above its instructions.",
+    "vec": "Which loops became SIMD, and why not the others.",
+}
 
 
 def standalone_options(opts: BuildOptions) -> BuildOptions:

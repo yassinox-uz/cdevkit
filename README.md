@@ -32,7 +32,13 @@ cdk r -O2 -s 17 sol      run sol.cpp built with -O2 -std=c++17
 cdk run main.cpp -- 5 7  everything after -- goes to your program
 cdk test                 judge every sample: Accepted, Wrong answer, Time limit exceeded, Runtime error
 cdk watch -T             test again every time you save
+cdk cmd sol              print the exact GCC command for sol.cpp
 ```
+
+Also in 1.6.0: headers kept in a folder next to your exercises (`common/kutil.hpp`, `include/...`) are found
+and added with `-I` for you, in the launcher and in `cdk`. The launcher's options column is shorter: one line
+per option, explanations on hover, and the settings you set once folded under **More options**. The
+**Command** box has colours and a **Copy** button.
 
 Put it on your PATH once with `./cdk install-cli` (macOS, Linux) or `cdk.cmd install-cli` (Windows), then
 open a new terminal. Every command is in the [user guide](docs/USER_GUIDE.md#15-the-cdk-command-line).
@@ -73,7 +79,7 @@ open a new terminal. Every command is in the [user guide](docs/USER_GUIDE.md#15-
 - **Errors explained in plain English**. Under GCC's own messages, a *hint* line says what each problem
   means and the usual fix (missing `;`, `cout` without `std::`, a header not found, `undefined reference`,
   signed/unsigned comparisons, curly quotes pasted from the web...), and a crash gets its likely cause.
-  It can be turned off in *Compiler checks*.
+  It can be turned off under *More options*.
 - **Bigger or smaller output text** with `Ctrl+=` and `Ctrl+-` (`Ctrl+0` resets), remembered.
 - **A code editor inside the launcher.** The file you choose opens above the output, with C and C++
   colours in the style of Xcode, line numbers, auto-indent, brackets that close themselves, `Tab` and
@@ -198,7 +204,7 @@ The executable goes into a `build/` folder next to your source file, with a smal
 
 ### Run modes
 
-**What F5 does** in the *Run* section picks one of eleven modes. The big button at the top takes the mode's name (*Run*, *Make exe*, *Check*...), and the right-click menu of the explorer has them all under **Run as**.
+**F5 runs** in the *Run* section picks one of eleven modes. The big button at the top takes the mode's name (*Run*, *Make exe*, *Check*...), and the right-click menu of the explorer has them all under **Run as**.
 
 | Mode | What it does | Output goes to |
 |---|---|---|
