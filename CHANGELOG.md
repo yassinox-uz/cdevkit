@@ -2,6 +2,27 @@
 
 All notable changes to C/C++ DevKit. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.7.0] - 2026-12-12
+
+Tab completion for `cdk`, and a fix for the first start on Windows with a very recent Python.
+
+### Added
+- **`cdk completion bash|zsh|powershell`**: prints a script that makes Tab complete the commands and the
+  C/C++ files and folders (other files are left out). PowerShell shows each command's description. Loaded
+  from `$PROFILE`, `~/.bashrc` or `~/.zshrc`; nothing is written for you. `install-cli` mentions it.
+
+### Fixed
+- **Windows**: the first start (setup, launcher or `cdk`) failed with *Could not install the Qt interface*
+  when the newest Python installed was 3.15: `py -3` picked it, and the Qt release the app is tested with
+  has no build for it. The start file now prefers Python 3.13 down to 3.10, and if Qt still cannot be
+  installed it uses the private Python 3.12 instead of stopping, as the macOS and Linux start file already did.
+- **macOS, Linux**: `shell_file("")` read `$SHELL` instead of meaning "no known shell" (`~/.profile`),
+  which failed the tests on CI runners where `$SHELL` is bash.
+
+### Tests
+- The completion scripts run in the real bash and PowerShell where installed (zsh: syntax check), with
+  a folder of C, C++ and other files, a name with a space and a subfolder.
+
 ## [1.6.0] - 2026-12-12
 
 A command line, `cdk`, for Windows, macOS and Linux; headers in another folder found by themselves; a

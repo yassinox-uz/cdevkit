@@ -31,6 +31,7 @@ devkit/
   pick.py              cdk's file choice: path, letters of the name, last file per folder, numbered list
   cli.py               cdk: argparse commands; messages on stderr, the program's output on stdout
   cli_install.py       cdk install-cli: ~/.cdevkit/bin + user PATH (Windows), ~/.local/bin + shell file
+  cli_completion.py    cdk completion: Tab completion scripts for bash, zsh and PowerShell (text only)
   packs.py, installer.py, configure.py, vscode_settings.py, project_template.py   setup app
 ```
 

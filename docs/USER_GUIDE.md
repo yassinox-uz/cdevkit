@@ -390,6 +390,21 @@ Open a **new** terminal afterwards (open ones keep the old PATH), then check wit
 `cdk uninstall-cli` undoes both changes; `--dry-run` shows what either would change. No administrator rights
 are needed. The first `cdk` sets up Python like the start files do, if the apps were never opened.
 
+### Tab completion
+
+`cdk completion SHELL` prints a script that makes Tab complete the commands and your C and C++ files
+(folders too; other files are left out). It writes nothing itself: add one line to your shell's start-up
+file, then open a new terminal.
+
+| Shell | Line to add | File |
+|---|---|---|
+| PowerShell | `cdk completion powershell \| Out-String \| Invoke-Expression` | `$PROFILE` (`notepad $PROFILE`) |
+| bash | `eval "$(cdk completion bash)"` | `~/.bashrc` |
+| zsh | `eval "$(cdk completion zsh)"` | `~/.zshrc`, after `compinit` |
+
+The first word completes to a command or a file (`cdk b` + Tab offers `build`, `bench` and `bfs_v2.cpp`);
+after a command, to files. In PowerShell, `Ctrl+Space` shows the list with each command's description.
+
 ### Choosing the file without typing its name
 
 | You type | cdk runs |
@@ -424,6 +439,7 @@ your program: `cdk run sol -- 5 7`.
 | `new NAME` | `n` | a file from a template (`--list` shows them, `-t cpp_contest` picks one) |
 | `list [folder]` | `ls` | the files with a `main()` |
 | `doctor` | | GCC, debugger, CMake, memory checks, whether `cdk` is on PATH |
+| `completion SHELL` | | a Tab completion script for `bash`, `zsh` or `powershell` (see [Tab completion](#tab-completion)) |
 
 ### Options
 

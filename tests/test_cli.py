@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import io
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -179,6 +180,78 @@ class InstallTests(unittest.TestCase):
     def test_on_path(self):
         self.assertTrue(cli_install.on_path(Path("/usr/bin"), os.pathsep.join(["/x", "/usr/bin"])))
         self.assertFalse(cli_install.on_path(Path("/nowhere"), "/x"))
+
+
+class CompletionTests(unittest.TestCase):
+    """The scripts of `cdk completion`, run by the real shells where they are installed."""
+
+    COMMANDS = {"run": "build if needed, then run", "build": "compile only", "bench": "time it's runs"}
+
+    def folder(self) -> Path:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        d = Path(tmp.name)
+        for name in ("bfs_v2.cpp", "main.c", "notes.txt", "my file.cpp"):
+            (d / name).write_text("")
+        (d / "src").mkdir()
+        return d
+
+    def test_every_shell_lists_the_commands(self):
+        from devkit import cli, cli_completion
+        cli.build_parser()
+        for shell in cli_completion.SHELLS:
+            text = cli_completion.script(shell, dict(cli.HELP))
+            for name in ("run", "build", "cmd", "completion"):
+                self.assertIn(name, text, shell)
+            self.assertIn(cli_completion.LOAD_HINT[shell], text)
+
+    @unittest.skipUnless(shutil.which("bash"), "bash not installed")
+    def test_bash(self):
+        from devkit import cli_completion
+        d = self.folder()
+        (d / "c.bash").write_text(cli_completion.script("bash", self.COMMANDS), newline="\n")
+        probe = ('source ./c.bash\n'
+                 't() { COMP_WORDS=($1 "$2"); COMP_CWORD=$((${#COMP_WORDS[@]}-1)); _cdk_complete; '
+                 'printf "%s|" "${COMPREPLY[@]}"; echo; }\n'
+                 't cdk b\nt "cdk run" ""\nt "cdk run" m\n')
+        (d / "probe.sh").write_text(probe, newline="\n")
+        # The full path: on Windows a bare "bash" starts System32's WSL launcher, not Git's bash.
+        r = subprocess.run([shutil.which("bash"), "probe.sh"], cwd=d, capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        first, files, m = [set(filter(None, line.split("|"))) for line in r.stdout.splitlines()]
+        self.assertEqual(first, {"build", "bench", "bfs_v2.cpp"})
+        self.assertEqual(files, {"bfs_v2.cpp", "main.c", "my file.cpp", "src"})     # notes.txt left out
+        self.assertEqual(m, {"main.c", "my file.cpp"})
+
+    @unittest.skipUnless(shutil.which("zsh"), "zsh not installed")
+    def test_zsh_syntax(self):
+        from devkit import cli_completion
+        d = self.folder()
+        (d / "c.zsh").write_text(cli_completion.script("zsh", self.COMMANDS), newline="\n")
+        r = subprocess.run([shutil.which("zsh"), "-n", "c.zsh"], cwd=d, capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    @unittest.skipUnless(shutil.which("pwsh") or shutil.which("powershell"), "PowerShell not installed")
+    def test_powershell(self):
+        from devkit import cli_completion
+        d = self.folder()
+        (d / "c.ps1").write_text(cli_completion.script("powershell", self.COMMANDS), encoding="utf-8-sig")
+        probe = (". ./c.ps1\n"
+                 "foreach ($line in 'cdk b', 'cdk run ', 'cdk run m') {\n"
+                 "  $r = TabExpansion2 -inputScript $line -cursorColumn $line.Length\n"
+                 "  ($r.CompletionMatches | ForEach-Object CompletionText) -join '|' }\n"
+                 "(TabExpansion2 -inputScript 'cdk ru' -cursorColumn 6).CompletionMatches[0].ToolTip\n")
+        (d / "probe.ps1").write_text(probe, encoding="utf-8-sig")
+        exe = shutil.which("pwsh") or shutil.which("powershell")
+        r = subprocess.run([exe, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "probe.ps1"],
+                           cwd=d, capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        first, files, m, tip = r.stdout.splitlines()[:4]
+        sep = "\\" if os.name == "nt" else "/"
+        self.assertEqual(set(first.split("|")), {"build", "bench", "bfs_v2.cpp"})
+        self.assertEqual(set(files.split("|")), {"bfs_v2.cpp", "main.c", "'my file.cpp'", "src" + sep})
+        self.assertEqual(set(m.split("|")), {"main.c", "'my file.cpp'"})
+        self.assertEqual(tip, "build if needed, then run")
 
 
 @unittest.skipUnless(HAS_GCC, "GCC not installed")

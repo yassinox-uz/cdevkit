@@ -22,14 +22,17 @@ rmdir /s /q ".venv"
 if exist ".venv" rmdir /s /q ".venv"
 set "PY="
 if "%CDEVKIT_PORTABLE%"=="1" goto portable
-py -3 -c "import sys,venv;sys.exit(sys.version_info<(3,10))" >nul 2>nul && set "PY=py -3"
+rem A version the pinned Qt has wheels for comes first: the newest Python may be too new
+rem for it (PySide6 below 6.12 stops at 3.14), and pip would find nothing to install.
+for %%V in (3.13 3.12 3.11 3.10) do if not defined PY py -%%V -c "import venv" >nul 2>nul && set "PY=py -%%V"
+if not defined PY py -3 -c "import sys,venv;sys.exit(sys.version_info<(3,10))" >nul 2>nul && set "PY=py -3"
 if not defined PY python -c "import sys,venv;sys.exit(sys.version_info<(3,10))" >nul 2>nul && set "PY=python"
 if not defined PY goto portable
 
 rem ---- Installed Python ------------------------------------------------------
 echo Using your installed Python. Creating the environment, this takes a minute or two...
 %PY% -m venv .venv || goto venv_failed
-".venv\Scripts\python.exe" -m pip install --disable-pip-version-check -q -r requirements.txt || goto pip_failed
+".venv\Scripts\python.exe" -m pip install --disable-pip-version-check -q -r requirements.txt || goto qt_missing
 goto done
 
 rem ---- Private Python, kept inside this folder ----------------------------------
@@ -66,6 +69,13 @@ exit /b 0
 
 :venv_failed
 echo Could not create the environment with your Python. Trying the private Python instead...
+if exist ".venv" rmdir /s /q ".venv"
+goto portable
+
+:qt_missing
+rem Usually a Python newer than the Qt release this app is tested with. The private
+rem Python 3.12 always has it, so use that instead of stopping here.
+echo The Qt interface is not available for this Python. Using a private Python 3.12 instead...
 if exist ".venv" rmdir /s /q ".venv"
 goto portable
 

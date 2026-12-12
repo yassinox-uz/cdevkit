@@ -102,9 +102,10 @@ def uninstall_windows(dry: bool) -> None:
 
 # ------------------------------------------------------------------ macOS and Linux
 def shell_file(shell: str | None = None, home: Path | None = None) -> Path:
-    """The start-up file of the user's login shell, where PATH lines belong."""
+    """The start-up file of the user's login shell, where PATH lines belong.
+    shell=None reads $SHELL; an empty string means "no known shell" (~/.profile)."""
     home = home or Path.home()
-    name = Path(shell or os.environ.get("SHELL", "")).name
+    name = Path(os.environ.get("SHELL", "") if shell is None else shell).name
     if name == "zsh":
         return home / ".zshrc"
     if name == "bash":
@@ -212,6 +213,8 @@ def cmd_install(args: argparse.Namespace) -> int:
             say("Open a new terminal, then type:  cdk doctor")
         else:
             say("Done. Type:  cdk doctor")
+        say("Tab completion (optional): cdk completion " + ("powershell" if system.IS_WINDOWS else "bash")
+            + "  prints the script and where to put it")
     return 0
 
 

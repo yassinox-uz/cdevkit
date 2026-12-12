@@ -21,6 +21,21 @@ A small Python app that sets up a complete **GCC** development environment for C
 **Documentation:** [User guide](docs/USER_GUIDE.md) (every feature, option and shortcut) ·
 [How it works](docs/ARCHITECTURE.md) (for contributors) · [Changelog](CHANGELOG.md)
 
+## New in 1.7.0: tab completion for `cdk`
+
+`cdk completion powershell`, `bash` or `zsh` prints a script that completes the commands (with their
+descriptions in PowerShell) and your C and C++ files when you press Tab. Load it once from your shell's
+start-up file:
+
+```text
+cdk completion powershell | Out-String | Invoke-Expression    # in $PROFILE (PowerShell)
+eval "$(cdk completion bash)"                                  # in ~/.bashrc
+eval "$(cdk completion zsh)"                                   # in ~/.zshrc, after compinit
+```
+
+Also fixed: on Windows, the first start failed with *Could not install the Qt interface* when the newest
+Python installed was too new for the app's Qt (Python 3.15).
+
 ## New in 1.6.0: the `cdk` command line
 
 Build, run and judge your files from any terminal, on Windows, macOS and Linux, without typing whole file names:
@@ -100,7 +115,7 @@ Full details in [CHANGELOG.md](CHANGELOG.md).
 
 ## Start
 
-For the version number, rely on the [latest GitHub release](https://github.com/yassinox12834/cdevkit/releases/latest). It is the reference; the badge above reads from it, and the files in this folder may be ahead of the last release. This README describes version **1.6.0**, and every version is listed in [CHANGELOG.md](CHANGELOG.md).
+For the version number, rely on the [latest GitHub release](https://github.com/yassinox12834/cdevkit/releases/latest). It is the reference; the badge above reads from it, and the files in this folder may be ahead of the last release. This README describes version **1.7.0**, and every version is listed in [CHANGELOG.md](CHANGELOG.md).
 
 You'll need:
 
@@ -126,7 +141,7 @@ On every system you also need an internet connection (for the first start and fo
 
 The first start takes a minute or two:
 
-1. It looks for Python 3.10 or newer. If there is none, it downloads a private copy (about 60 MB, once) into a `.runtime` folder inside the kit, using [uv](https://github.com/astral-sh/uv). uv is pinned to one version and checked against its SHA-256 before it runs.
+1. It looks for Python 3.10 or newer, preferring 3.13 down to 3.10 (a newer Python may not have the Qt version the app uses yet: then it uses the private copy below). If there is none, it downloads a private copy (about 60 MB, once) into a `.runtime` folder inside the kit, using [uv](https://github.com/astral-sh/uv). uv is pinned to one version and checked against its SHA-256 before it runs.
 2. It installs the Qt interface, PySide6, into a `.venv` folder inside the kit (75 MB on Windows, about 110 MB on macOS, once).
 
 Nothing is installed on your system: delete the folder and everything is gone. To always use the private Python, set the environment variable `CDEVKIT_PORTABLE=1`.

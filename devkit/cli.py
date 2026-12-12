@@ -443,6 +443,15 @@ def cmd_cmd(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_completion(args: argparse.Namespace) -> int:
+    """The script on stdout, so  eval "$(cdk completion bash)"  loads it; the hint on stderr."""
+    from . import cli_completion
+    sys.stdout.write(cli_completion.script(args.shell, dict(HELP)))
+    if sys.stdout.isatty():
+        note("Load it from your shell's start-up file:  " + cli_completion.LOAD_HINT[args.shell])
+    return 0
+
+
 def cmd_build(args: argparse.Namespace) -> int:
     ctx = context(args)
     return 0 if compile_plan(ctx, ctx.plan()) else 1
@@ -811,6 +820,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
 # ------------------------------------------------------------------ arguments
 COMMANDS = {}      # name -> (handler, aliases); filled by build_parser
+HELP = {}          # name -> one-line help, for tab completion
 
 
 def _file_arg(p: argparse.ArgumentParser) -> None:
@@ -859,6 +869,7 @@ def build_parser() -> argparse.ArgumentParser:
         p = sub.add_parser(name, aliases=list(aliases), help=help_text, description=help_text)
         p.set_defaults(handler=handler)
         COMMANDS[name] = (handler, tuple(aliases))
+        HELP[name] = help_text
         return p
 
     p = add("run", cmd_run, "build if needed, then run in this terminal", ("r",))
@@ -910,6 +921,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("folder", nargs="?", help="another folder")
 
     add("doctor", cmd_doctor, "check GCC, the debugger and the PATH")
+
+    from . import cli_completion
+    p = add("completion", cmd_completion, "print a tab-completion script for bash, zsh or PowerShell")
+    p.add_argument("shell", choices=cli_completion.SHELLS)
 
     from . import cli_install
     p = add("install-cli", cli_install.cmd_install, "put the cdk command on your PATH")
