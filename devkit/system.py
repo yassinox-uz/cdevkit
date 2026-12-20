@@ -209,6 +209,35 @@ def run_capture(cmd: Sequence[str], *, timeout: float = 20, env: dict | None = N
 
 
 # --------------------------------------------------------------------------
+# The clipboard, without Qt (cdk runs over SSH too)
+# --------------------------------------------------------------------------
+
+def clipboard_commands() -> list[list[str]]:
+    """Commands that print the clipboard's text; the first one installed is used."""
+    if IS_WINDOWS:
+        return [["powershell", "-NoProfile", "-NonInteractive", "-Command",
+                 "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-Clipboard -Raw"]]
+    if IS_MAC:
+        return [["pbpaste"]]
+    return [["wl-paste", "--no-newline"], ["xclip", "-selection", "clipboard", "-o"],
+            ["xsel", "--clipboard", "--output"]]
+
+
+def read_clipboard() -> str | None:
+    """The clipboard's text. None: no clipboard tool found (Linux: wl-clipboard, xclip or xsel)."""
+    for cmd in clipboard_commands():
+        if not shutil.which(cmd[0]):
+            continue
+        try:
+            res = subprocess.run(cmd, capture_output=True, timeout=10, stdin=subprocess.DEVNULL, **_hidden_window())
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if res.returncode == 0:
+            return res.stdout.decode("utf-8", errors="replace")
+    return None
+
+
+# --------------------------------------------------------------------------
 # Peak memory of a finished program
 # --------------------------------------------------------------------------
 

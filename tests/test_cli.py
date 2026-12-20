@@ -319,6 +319,37 @@ class EndToEndTests(unittest.TestCase):
         res = self.cdk("run", "ex01/exercise.cpp", "-q")      # the header is found: it builds and runs
         self.assertEqual(res.returncode, 3, res.stderr)
 
+    USACO = ('#include <cstdio>\nint main() {\n  if (!freopen("paint.in", "r", stdin)) return 9;\n'
+             '  freopen("paint.out", "w", stdout);\n  int t; std::scanf("%d", &t);\n'
+             '  while (t--) { int n; long long s = 0, x; std::scanf("%d", &n);\n'
+             '    for (int i = 0; i < n; i++) { std::scanf("%lld", &x); s += x; }\n'
+             '    std::printf("%lld\\n", s); }\n}\n')
+    SAMPLE = "5\n3\n8 10 5\n6\n4 6 4 4 6 4\n3\n0 1 0\n2\n1 2\n3\n10 9 9\n"
+
+    def test_usaco_file_input_and_output(self):
+        """1.8.0: a program that reads paint.in and writes paint.out runs in build/files/paint/."""
+        (self.dir / "paint.cpp").write_text(self.USACO)
+        res = self.cdk("run", "paint")                        # no paint.in anywhere: not run
+        self.assertEqual(res.returncode, 2, res.stderr)
+        self.assertIn("paint.in", res.stderr)
+        (self.dir / "sample.txt").write_text("\ufeff" + self.SAMPLE, encoding="utf-8")   # with a BOM
+        res = self.cdk("run", "paint", "-i", "sample.txt")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(res.stdout.split(), ["23", "28", "1", "3", "28"])   # paint.out, shown
+        self.assertFalse((self.dir / "paint.out").exists(), "the answer stays in build/files/paint/")
+        # cdk test: each sample written to paint.in, paint.out judged; paint.out next to it is kept.
+        (self.dir / "paint.in").write_text(self.SAMPLE)
+        (self.dir / "paint.out").write_text("23 28\n1\n\n3 28\n")      # other spacing: still accepted
+        (self.dir / "paint.2.in").write_text("1\n2\n5 5\n")
+        (self.dir / "paint.2.out").write_text("11\n")
+        res = self.cdk("test", "paint")
+        self.assertEqual(res.returncode, 1, res.stderr)
+        self.assertIn("Accepted", res.stderr)
+        self.assertIn("line 1", res.stderr)                    # the diff of the wrong answer
+        self.assertEqual((self.dir / "paint.out").read_text(), "23 28\n1\n\n3 28\n")
+        res = self.cdk("run", "paint", "-q")                   # the box is empty: paint.in is used
+        self.assertEqual(res.stdout.split(), ["23", "28", "1", "3", "28"], res.stderr)
+
     def test_time_limit(self):
         (self.dir / "spin.c").write_text("int main(void) { volatile unsigned long i = 0; for (;;) i++; }\n")
         res = self.cdk("run", "spin", "-t", "0.5")

@@ -88,8 +88,19 @@ through `devkit-run` on Linux and macOS (see 4). Each run has a `_Limit`: a `thr
 process group when the time limit runs out and sets `fired`.
 
 **Verdicts** (`toolchain.verdict`) turn a `RunResult(rc, output, seconds, peak_bytes, timed_out)` and the
-expected text into `AC`, `WA`, `TLE` or `RE`. `compare_output` ignores spaces at line ends, blank lines at the end
-and `\r`, like most judges.
+expected text into `AC`, `WA`, `TLE` or `RE`. `compare_output` ignores spaces at line ends, blank lines and `\r`,
+and accepts the same whitespace-separated words in other spacing, like USACO's and Codeforces' checkers;
+`output_diff` lists the lines that differ for a Wrong answer.
+
+**Input** goes through `toolchain.clean_input` (the Input box: pasted oddities such as non-breaking spaces and a
+BOM removed, a final newline added) or `clean_input_bytes` (sample files: BOM and final newline only).
+
+**File input/output** (USACO). `toolchain.detect_file_io` reads the source with comments removed and the simple
+`#ifdef` branches resolved against the `-D` flags, and finds `freopen`, `ifstream`/`ofstream`, `fopen` and the
+USACO Guide's `setIO("name")`. A program with a `FileIO` runs in `io_folder()` (`build/files/<name>/`):
+`stage_input` writes the input there (or refuses to run when there is none), and `read_output_file` reads the
+answer back, which Check and Test all judge instead of stdout. The launcher (`_io_folder`) and `cdk`
+(`io_folder`) share these functions.
 
 **Samples** (`toolchain.find_samples`) are collected from the layouts listed in the user guide, keyed by the
 resolved path of the expected file so a pair is never counted twice. In a shared `tests/` folder, files named

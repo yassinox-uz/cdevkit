@@ -2,6 +2,63 @@
 
 All notable changes to C/C++ DevKit. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+## [1.8.0] - 2026-12-20
+
+Input that works the way contest problems give it: USACO's file input and output, samples pasted from a web
+page, several test cases, and answers that differ only in spacing. Also the mini card. New features, nothing
+removed, so a minor version.
+
+### Fixed
+- **USACO-style programs printed nothing and could hang.** A program that reads `paint.in` and writes
+  `paint.out` (`freopen("paint.in", "r", stdin)`, `ifstream fin("paint.in")`, `fopen`, or the USACO Guide's
+  `setIO("paint")`) never saw the Input box. Without a `paint.in`, `cin >> t` failed, `t` held garbage and the
+  program looped until stopped, and its answers went to a file nobody showed. The launcher and `cdk` now spot
+  these calls and run the program in `build/files/<name>/`. The Input box (or `cdk -i FILE`, or `paint.in` next
+  to the source) is written to its input file, and its output file is shown in the Output panel. *Check* and
+  *Test all samples* judge that file. A `paint.out` kept next to the source as the expected answer is never
+  overwritten. With no input anywhere, the program is not run, and the message says what to do.
+  `#ifdef LOCAL` (without `-DLOCAL`), comments and strings do not count; `#ifndef ONLINE_JUDGE` does.
+- **Samples pasted from a web page or a PDF.** Non-breaking and other wide spaces, zero-width characters, a
+  BOM and typographic minus signs (`−5`) made `scanf` and `cin` stop early. The Input box and the samples now
+  reach the program as plain text, with spaces at line ends and blank lines at the start and the end dropped,
+  and a final newline added. Blank lines between test cases are kept: `cin` and `scanf` skip them, and a
+  program that reads lines still sees them.
+- **A `.in` file saved by Notepad with a BOM**, or holding a pasted non-breaking space, broke `cin >> n` in
+  *Check*, *Test all samples* and `cdk test`. Sample files are now cleaned like the Input box.
+
+### Added
+- **Answers that differ only in spacing are accepted**, as USACO's and Codeforces' checkers accept them:
+  `23 28` against `23` and `28` on two lines, extra spaces or blank lines. The verdict says *ignoring
+  spacing and blank lines*. Different words are still a *Wrong answer*.
+- **Wrong answer shows the lines that differ**, expected above got, up to 6 in *Check* and 3 per test in
+  *Test all samples* and `cdk test`. An empty output is named as such: *the program printed nothing*.
+- **The Input box says what it holds**, *11 lines, 21 values*, and where it goes (*sent to stdin* or
+  *written to paint.in*). It grows with what is pasted (3 to 12 lines), and so does Expected output.
+- **A hint when nothing was read**: a run that printed nothing with an empty Input box says to paste the sample.
+- **`cdk -p` / `--paste`**: the clipboard as the program's input (`run`, `watch`, `bench`, `compare`): copy the
+  sample from the problem's page, then `cdk -p`. It uses PowerShell on Windows, `pbpaste` on macOS, and
+  `wl-paste`, `xclip` or `xsel` on Linux.
+- **New file templates**: *Competitive programming (C)* (scanf/printf, several test cases), and *USACO, file
+  input/output* in C++ (the USACO Guide's `setIO`) and C (`freopen`). Each comes with a `.in` sample and its
+  `.out` answer, and opens `<name>.in` with the name you give it.
+- **Examples**: `c/07_test_cases.c` (several test cases, two samples, one with blank lines and numbers past
+  `int`) and `cpp/09_usaco_io.cpp` (USACO file input and output).
+- **Mini card** (toolbar button or `Ctrl+Shift+M`, `launcher.bat --mini`): a small window, on top by default,
+  to build and run C and C++ files beside VS Code.
+
+### Changed
+- `launcher.bat` passes its arguments on to the launcher, as `launcher.sh` does.
+- `cdk test`, `run`, `bench` and `compare` read input files the same way as the launcher (BOM dropped, final
+  newline added).
+
+### Tests
+- File input/output detection (freopen, streams, fopen, `setIO`, `#ifdef`, comments), the run folder and the
+  expected answer left alone, pasted text cleaning, the spacing-tolerant comparison and the diff. End to end:
+  the launcher with a pasted sample and with a USACO program in Run here, Check and Test all, `cdk run -i` and
+  `cdk test` on a USACO program, and every new template and example against its answer.
+
 ## [1.7.0] - 2026-12-12
 
 Tab completion for `cdk`, and a fix for the first start on Windows with a very recent Python.

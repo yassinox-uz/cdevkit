@@ -793,6 +793,18 @@ def symbol(name: str, color: str | None = None, size: int = 16) -> QIcon:
         q.drawPath(path((9.5, 3.8), (11.8, 6), (9.5, 8.2)))
         q.drawPath(path((13, 10.5), (4.5, 10.5)))
         q.drawPath(path((6.5, 8.3), (4.2, 10.5), (6.5, 12.7)))
+    elif name == "mini":                           # a window with a small card in its corner
+        q.drawRoundedRect(QRectF(1.8, 2.8, 12.4, 10.4), 2, 2)
+        q.setBrush(c)
+        q.drawRoundedRect(QRectF(8, 4.8, 4.4, 4), 0.8, 0.8)
+    elif name == "expand":                         # two arrows pulling apart
+        q.drawPath(path((9.5, 2.5), (13.5, 2.5), (13.5, 6.5)))
+        q.drawPath(path((13.5, 2.5), (9, 7)))
+        q.drawPath(path((6.5, 13.5), (2.5, 13.5), (2.5, 9.5)))
+        q.drawPath(path((2.5, 13.5), (7, 9)))
+    elif name == "pin":
+        q.drawPath(path((5.5, 2.5), (10.5, 2.5), (10, 7), (12, 9.5), (4, 9.5), (6, 7), close=True))
+        q.drawPath(path((8, 9.5), (8, 14)))
     elif name == "chevron.right":
         q.drawPath(path((6, 3.5), (10.5, 8), (6, 12.5)))
     elif name == "chevron.down":

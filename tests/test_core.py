@@ -27,7 +27,88 @@ class ToolchainTests(unittest.TestCase):
         self.assertIn("line 2", why)
         self.assertIn("stops after 1", toolchain.compare_output("1\n", "1\n2\n")[1])
         self.assertIn("extra", toolchain.compare_output("1\n2\n", "1\n")[1])
-        self.assertFalse(toolchain.compare_output("1 2", "1  2")[0])     # inner spaces still count
+        # 1.8.0: like USACO's and Codeforces' checkers, spacing between the same words does not count...
+        same, why = toolchain.compare_output("1  2\n\n3", "1 2\n3")
+        self.assertTrue(same)
+        self.assertIn("ignoring spacing", why)
+        self.assertTrue(toolchain.compare_output("23\n28\n", "23 28")[0])
+        # ...but the words themselves do, and an empty output is named as such.
+        self.assertFalse(toolchain.compare_output("12", "1 2")[0])
+        self.assertIn("printed nothing", toolchain.compare_output("", "1\n")[1])
+
+    def test_compare_output_ignores_pasted_oddities(self):
+        self.assertTrue(toolchain.compare_output("1 2\n", "\ufeff1\u00a02\r\n")[0])
+        self.assertTrue(toolchain.compare_output("-5\n", "\u22125\n")[0])     # a typographic minus
+
+    def test_output_diff_shows_the_lines_that_differ(self):
+        rows = toolchain.output_diff("1\n2\n3\n", "1\n5\n3\n4\n")
+        self.assertEqual(len(rows), 4)
+        self.assertIn("line 2", rows[0])
+        self.assertIn("5", rows[0])
+        self.assertIn("2", rows[1])
+        self.assertIn("(nothing more)", rows[3])
+        self.assertEqual(toolchain.output_diff("1\n", "1\n"), [])
+        self.assertEqual(toolchain.output_diff("".join(f"{i}\n" for i in range(20)), "", 3)[-1], "  ...")
+
+    def test_clean_input_for_a_pasted_sample(self):
+        pasted = "\ufeff\n5\u00a0\r\n3 \n8\u202f10\u200b 5\n\n6\n4 6 4 4 6 4\n\n\n"
+        self.assertEqual(toolchain.clean_input(pasted), "5\n3\n8 10 5\n\n6\n4 6 4 4 6 4\n")
+        self.assertEqual(toolchain.clean_input("4 38"), "4 38\n")         # the last number is read too
+        self.assertEqual(toolchain.clean_input(" \n\n"), "")
+        self.assertEqual(toolchain.clean_input_bytes(b"\xef\xbb\xbf3\n1 2 3"), b"3\n1 2 3\n")
+        self.assertEqual(toolchain.clean_input_bytes("2\r\n8\u00a010\r\n".encode()), b"2\n8 10\n")
+        self.assertEqual(toolchain.clean_input_bytes(b"\xff\xfe binary"), b"\xff\xfe binary\n")
+
+    def test_detect_file_io(self):
+        d = toolchain.detect_file_io
+        self.assertEqual(d('int main(){freopen("paint.in","r",stdin);freopen("paint.out","w",stdout);}'),
+                         toolchain.FileIO("paint.in", "paint.out"))
+        self.assertEqual(d('std::ifstream fin("cowsignal.in");\nstd::ofstream fout("cowsignal.out");'),
+                         toolchain.FileIO("cowsignal.in", "cowsignal.out"))
+        self.assertEqual(d('FILE *in = fopen("speeding.in", "r"), *out = fopen("speeding.out", "w");'),
+                         toolchain.FileIO("speeding.in", "speeding.out"))
+        # The USACO Guide's setIO("name").
+        guide = ('void setIO(string s) {\n freopen((s + ".in").c_str(), "r", stdin);\n'
+                 ' freopen((s + ".out").c_str(), "w", stdout);\n}\nint main() { setIO("blocks"); }')
+        self.assertEqual(d(guide), toolchain.FileIO("blocks.in", "blocks.out"))
+        self.assertFalse(d(guide.replace('setIO("blocks")', "setIO()")))
+        # Not active: comments, strings, #ifdef LOCAL without -DLOCAL.
+        self.assertFalse(d('// freopen("x.in", "r", stdin);\n/* freopen("y.in","r",stdin); */ int main(){}'))
+        self.assertFalse(d('puts("freopen(\\"a.in\\", \\"r\\", stdin)");'))
+        local = '#ifdef LOCAL\nfreopen("in.txt", "r", stdin);\n#endif\nint main(){}'
+        self.assertFalse(d(local))
+        self.assertEqual(d(local, "-O2 -DLOCAL").input, "in.txt")
+        self.assertEqual(d('#ifndef ONLINE_JUDGE\nfreopen("input.txt","r",stdin);\n#endif').input, "input.txt")
+        self.assertEqual(d('#if 0\nfreopen("a.in","r",stdin);\n#else\nfreopen("b.in","r",stdin);\n#endif').input,
+                         "b.in")
+        self.assertFalse(d("#include <iostream>\nint main(){int n; std::cin >> n;}"))
+
+    def test_stage_input_runs_in_its_own_folder(self):
+        io = toolchain.FileIO("paint.in", "paint.out")
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "paint.cpp"
+            src.write_text("int main(){}")
+            (Path(tmp) / "paint.out").write_text("the expected answer\n")
+            # Nothing to read: not run.
+            folder, why = toolchain.stage_input(io, src, None)
+            self.assertIsNone(folder)
+            self.assertIn("paint.in", why)
+            # The Input box.
+            folder, why = toolchain.stage_input(io, src, b"5\n")
+            self.assertEqual(folder, toolchain.io_folder(src))
+            self.assertEqual((folder / "paint.in").read_bytes(), b"5\n")
+            (folder / "paint.out").write_text("42\n")
+            self.assertEqual(toolchain.read_output_file(io, folder), "42\n")
+            # paint.in next to the source, when the box is empty; an old answer is removed first.
+            (Path(tmp) / "paint.in").write_bytes(b"\xef\xbb\xbf7")
+            folder, why = toolchain.stage_input(io, src, b"")
+            self.assertEqual((folder / "paint.in").read_bytes(), b"7\n")
+            self.assertIsNone(toolchain.read_output_file(io, folder))
+            # The expected answer next to the source is never touched.
+            self.assertEqual((Path(tmp) / "paint.out").read_text(), "the expected answer\n")
+            # A path with a folder in it is left to the program.
+            self.assertEqual(toolchain.stage_input(toolchain.FileIO("../data/x.in"), src, b"1")[0], Path(tmp))
+
 
     def test_standalone_and_debug_options(self):
         base = toolchain.BuildOptions(language="cpp", optimisation="-O0", debug=True, ub_trap=True)
@@ -157,7 +238,7 @@ EXAMPLE_STANDARDS = {
     "cpp/01_hello.cpp": "c++98", "cpp/02_vectors_algorithms.cpp": "c++11", "cpp/03_classes.cpp": "c++11",
     "cpp/04_cpp20_features.cpp": "c++20", "cpp/05_cpp23_expected.cpp": "c++23",
     "cpp/06_image_mandelbrot.cpp": "c++17", "cpp/07_image_shapes.cpp": "c++17",
-    "cpp/08_max_subarray.cpp": "c++11",
+    "cpp/08_max_subarray.cpp": "c++11", "c/07_test_cases.c": "c99", "cpp/09_usaco_io.cpp": "c++11",
 }
 # file -> minimum GCC major, when the library needs more than the -std flag does.
 # GCC 11 accepts -std=c++23 but its library has no <expected> yet.
@@ -176,6 +257,33 @@ class ExampleTests(unittest.TestCase):
             for smp in samples:
                 got = subprocess.run([str(exe)], input=smp.input.read_text(), capture_output=True, text=True).stdout
                 self.assertTrue(toolchain.compare_output(got, smp.expected.read_text())[0], smp.name)
+
+    @unittest.skipUnless(HAS_GCC, "gcc not installed")
+    def test_test_cases_example_passes_its_samples(self):
+        src = EXAMPLES / "c" / "07_test_cases.c"
+        samples = toolchain.find_samples(src)
+        self.assertEqual([s.name for s in samples], ["sample", "2"])
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / "tc"
+            subprocess.run(["gcc", "-std=c99", "-O2", str(src), "-o", str(exe)], check=True)
+            for smp in samples:
+                got = subprocess.run([str(exe)], input=smp.input.read_text(), capture_output=True, text=True).stdout
+                self.assertTrue(toolchain.compare_output(got, smp.expected.read_text())[0], smp.name)
+
+    @unittest.skipUnless(HAS_GCC, "gcc not installed")
+    def test_usaco_example_reads_and_writes_its_files(self):
+        src = EXAMPLES / "cpp" / "09_usaco_io.cpp"
+        io = toolchain.file_io_for(src)
+        self.assertEqual(io, toolchain.FileIO("09_usaco_io.in", "09_usaco_io.out"))
+        with tempfile.TemporaryDirectory() as tmp:
+            copy = Path(tmp) / src.name
+            shutil.copy(src, copy)
+            exe = Path(tmp) / "usaco"
+            subprocess.run(["g++", "-std=c++11", "-O2", str(copy), "-o", str(exe)], check=True)
+            folder, _ = toolchain.stage_input(io, copy, (EXAMPLES / "cpp" / "09_usaco_io.in").read_bytes())
+            subprocess.run([str(exe)], cwd=folder, check=True, stdin=subprocess.DEVNULL)
+            self.assertTrue(toolchain.compare_output(toolchain.read_output_file(io, folder),
+                                                     (EXAMPLES / "cpp" / "09_usaco_io.out").read_text())[0])
 
     def test_every_example_is_listed(self):
         found = {str(p.relative_to(EXAMPLES)).replace("\\", "/") for p in EXAMPLES.rglob("*.c*")}
@@ -449,6 +557,30 @@ class NewFileTemplateTests(unittest.TestCase):
                 r = subprocess.run([cc, std, "-Wall", "-Wextra", "-Werror", str(src), "-o", str(src.with_suffix(".bin"))],
                                    capture_output=True, text=True)
                 self.assertEqual(r.returncode, 0, f"{t.key}: {r.stderr}")
+
+    def test_usaco_templates_use_the_file_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for key in ("cpp_usaco", "c_usaco"):
+                src, sample, answer = templates.create(Path(tmp), f"paint_{key}", key)
+                self.assertNotIn("{{name}}", src.read_text())
+                self.assertEqual(toolchain.file_io_for(src),
+                                 toolchain.FileIO(f"paint_{key}.in", f"paint_{key}.out"), key)
+
+    @unittest.skipUnless(HAS_GCC, "gcc missing")
+    def test_contest_templates_match_their_answers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for key in ("cpp_contest", "c_contest", "cpp_usaco", "c_usaco"):
+                t = templates.BY_KEY[key]
+                src, sample, answer = templates.create(Path(tmp), key, key)
+                exe = src.with_suffix(".bin")
+                subprocess.run([toolchain.find_compiler(t.lang), "-O2", str(src), "-o", str(exe)], check=True)
+                io = toolchain.file_io_for(src)
+                folder, _ = toolchain.stage_input(io, src, sample.read_bytes())
+                out = subprocess.run([str(exe)], input=sample.read_text(), capture_output=True, text=True,
+                                     cwd=folder).stdout
+                if io.output:
+                    out = toolchain.read_output_file(io, folder)
+                self.assertTrue(toolchain.compare_output(out, answer.read_text())[0], key)
 
     @unittest.skipUnless(HAS_GCC, "gcc missing")
     def test_contest_template_matches_its_answer(self):

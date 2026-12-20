@@ -50,6 +50,23 @@ search (magnifier), **New**, **Build**, the **Run** button (its name follows the
 When something important finishes (a build with Ctrl+B, a verdict, a test run), a short notice fades in at the
 bottom of the window: *Build Succeeded*, *Wrong Answer*, *All 3 Tests Passed*.
 
+### The mini card, beside VS Code
+
+Click the card button in the toolbar, or press `Ctrl+Shift+M`. The window becomes a small card in the top
+right corner of the screen, with the file, **Build**, **Run**, **Stop**, the standard, the run mode, **Input**
+(what the program reads with `scanf` or `std::cin`) and the output.
+
+| To | Do |
+|---|---|
+| Choose the file | The menu with the file's name (it lists the folder's C and C++ files and the recent ones), `Ctrl+O`, or drop a file on the card |
+| Run on each save in VS Code | Turn on **Run again on every save** |
+| Let other windows cover it | Click the pin |
+| Go back to the full window | The arrows button, or `Ctrl+Shift+M` |
+| Start as a card | `launcher.bat --mini`, `./launcher.sh --mini`. It also reopens as a card if you closed it as one. |
+
+Double-clicking an error in the card opens the line in VS Code. Optimisation, warnings, arguments and the
+expected output are set in the full window and apply to the card too.
+
 ## 3. Files and folders
 
 | To | Do |
@@ -138,7 +155,7 @@ command (full paths) on the clipboard, ready to paste in a terminal. Hover over 
 |---|---|---|
 | **F5 runs** | always | The run mode, see [section 6](#6-run-modes). One line under it says what the mode does; hover for more. |
 | **Arguments** | modes that run the program | Passed to `main(argc, argv)`. |
-| **Input** | Run here, Check, Benchmark, Compare | Sent to the program's standard input (`scanf`, `std::cin`). |
+| **Input** | Run here, Check, Benchmark, Compare | Sent to the program's standard input (`scanf`, `std::cin`), or written to the file it reads (see [USACO](#programs-that-read-and-write-files-usaco)). Paste a whole sample: its label counts the lines and values, and the box grows to show it. |
 | **Expected output** | Check | What the program should print. |
 | **Time limit** | Run here, Check, Test all | Stops the program after this many seconds. *None* means no limit. |
 | **Number of runs** | Benchmark, Compare | How many times to run each build. |
@@ -232,16 +249,51 @@ Each test gets one of four verdicts:
 
 | Verdict | Means |
 |---|---|
-| **Accepted** | Same output. Like most judges, spaces at line ends, blank lines at the end and Windows line endings are ignored; nothing else is. |
-| **Wrong answer** | The first difference is shown: `line 1 differs: expected '11', got '10'`. |
+| **Accepted** | Same output. Spaces at line ends, blank lines and Windows line endings are ignored. Like USACO's and Codeforces' checkers, an answer with the same words in other spacing (`23 28` on one line, `23` and `28` on two) is accepted too, and the verdict says *ignoring spacing and blank lines*. |
+| **Wrong answer** | The first difference is shown (`line 1 differs: expected '11', got '10'`), then the lines that differ, expected above got. |
 | **Time limit exceeded** | Still running at the time limit (10 s per test if you set none). |
 | **Runtime error** | The program crashed or returned something other than 0. Its last lines of output are shown. |
 
 The summary says `✓ All 3 tests passed` or `error: 2 of 5 tests passed`, the slowest time, and **Stop** ends a
 long run between two tests.
 
-The **New file** template *Competitive programming* creates `<name>.in` and `<name>.out` for you, and
-`examples/cpp/08_max_subarray.cpp` comes with three samples to try.
+The **New file** templates *Competitive programming* (C or C++) and *USACO, file input/output* (C or C++)
+create `<name>.in` and `<name>.out` for you. `examples/cpp/08_max_subarray.cpp` comes with three samples to
+try, and `examples/c/07_test_cases.c` with two.
+
+### Pasting a sample
+
+Copy the sample input from the problem's page and paste it in the **Input** box as it is. Several test cases,
+blank lines between them, a missing newline at the end: all fine. What a web page or a PDF slips into copied
+text is cleaned before the program reads it: non-breaking spaces become plain spaces, zero-width characters
+and a BOM go, and `−5` (a typographic minus) becomes `-5`. Sample files get the same care: a `.in` saved by
+Notepad with a BOM no longer breaks `cin >> n`.
+
+### Programs that read and write files (USACO)
+
+USACO asked until 2020 for programs that read `<problem>.in` and write `<problem>.out`, and many training pages
+still do. The launcher and `cdk` recognise these lines:
+
+```cpp
+freopen("paint.in", "r", stdin);   freopen("paint.out", "w", stdout);
+std::ifstream fin("paint.in");     std::ofstream fout("paint.out");
+FILE *in = fopen("paint.in", "r"); // C
+setIO("paint");                    // the USACO Guide's template
+```
+
+Such a program runs in `build/files/<name>/`, not next to its source:
+
+| Run mode | What happens |
+|---|---|
+| **Run here** | The Input box is written to `paint.in` (empty box: `paint.in` next to the source is used). Once the program ends, `paint.out` is shown in the Output panel. |
+| **Check** | The same, and `paint.out` is compared with the Expected output box (or `paint.out` next to the source). |
+| **Test all samples** | Each sample is written to `paint.in` in turn, and `paint.out` is judged. |
+
+Since the program writes its `paint.out` in `build/files/`, a `paint.out` next to the source (the expected
+answer) is never overwritten. If there is no input at all, the program is not run: it would read nothing,
+`t` would hold garbage and it would loop. Lines in comments or strings do not count, and neither do lines
+inside `#ifdef LOCAL` unless *Extra flags* has `-DLOCAL`. Lines inside `#ifndef ONLINE_JUDGE` do count,
+because only the judge defines that.
 
 ## 8. Time limit and memory
 
@@ -365,6 +417,8 @@ On a Mac, `Ctrl` is `Cmd`.
 | Memory checks: `cannot find -lasan` | Your GCC lacks the sanitizer libraries. Linux: install `libasan` (Fedora: `libasan libubsan`). |
 | *Test all* says *no samples found* | Name them as in [section 7](#7-testing-against-samples); **Show other files** shows them in the explorer. |
 | Every test is *Time limit exceeded* | The program waits for input it never gets (wrong file name?), or is too slow: set a bigger limit or use `-O2`. |
+| The program prints nothing with the sample in the Input box | It may read a file: is the name in `freopen` written as a plain string? Names built at run time (`sprintf`) are not detected. Write the input to that file yourself. |
+| *Wrong answer* with output that looks right | Look at the lines it lists: often a missing line, `long long` overflow, or a trailing `.0`. Spacing alone is never the reason. |
 | Suggestions get in the way | Switch off **Suggest names while typing**; `Ctrl+Space` still works. |
 | No parameter hint for a function | It is not in the library table and not defined in this file (a function from another file or a header): only those two sources are read. |
 | `Alt+Up` does nothing on Linux | Some desktops take `Alt+arrow` for themselves; change that desktop shortcut. |
@@ -453,7 +507,8 @@ The defaults are the launcher's settings (`~/.cdevkit/launcher.json`); options o
 | `--whole` | compile every source file of the folder |
 | `--flags "-DLOCAL"` | extra GCC flags |
 | `--rebuild` | build even if nothing changed |
-| `-i FILE` | send FILE to the program's input (`run`, `watch`, `bench`, `compare`) |
+| `-i FILE` | send FILE to the program's input, or write it to the file a USACO program reads (`run`, `watch`, `bench`, `compare`) |
+| `-p`, `--paste` | the clipboard as the input: copy the sample from the problem's page, then `cdk -p` (Linux needs `wl-paste`, `xclip` or `xsel`) |
 | `-t SEC` | time limit (`run`, `watch`, `test`; tests default to 10 s) |
 | `-q` | `run` only: just the program's output and errors |
 | `-v` | show the GCC command |
