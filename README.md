@@ -21,6 +21,20 @@ A small Python app that sets up a complete **GCC** development environment for C
 **Documentation:** [User guide](docs/USER_GUIDE.md) (every feature, option and shortcut) ·
 [How it works](docs/ARCHITECTURE.md) (for contributors) · [Changelog](CHANGELOG.md)
 
+## New in 1.8.0: input the way contest problems give it
+
+- **USACO file input and output.** A program that reads `paint.in` and writes `paint.out` (`freopen`,
+  `ifstream`, the USACO Guide's `setIO("paint")`) now gets the Input box written to `paint.in`, and its
+  `paint.out` appears in the Output panel. *Check* and *Test all samples* judge it too. Before, it printed
+  nothing and often hung.
+- **Paste a sample straight from the problem's page.** Non-breaking spaces, a BOM, `−5` and missing final
+  newlines are cleaned, blank lines between test cases are fine, and the box shows *11 lines, 21 values*.
+  In a terminal: `cdk -p` runs with the clipboard as input.
+- **Fairer verdicts.** Answers that differ only in spacing are accepted, as USACO and Codeforces accept them,
+  and a *Wrong answer* lists the lines that differ.
+- **New templates** for several test cases in C, and USACO file I/O in C and C++. Also the **mini card**:
+  a small window beside VS Code (`Ctrl+Shift+M`).
+
 ## New in 1.7.0: tab completion for `cdk`
 
 `cdk completion powershell`, `bash` or `zsh` prints a script that completes the commands (with their
@@ -195,8 +209,11 @@ Open a project folder or a single `.c` or `.cpp` file, pick C or C++ and the sta
 
 **Open folder...** shows the folder in an explorer on the left, like VS Code's: C, C++ and header files each have their own icon, and a **green dot** marks every file that defines `main()`, the ones **F5** can build and run. Click a file to make it the current one, double-click it to open it in VS Code, right-click for Run, **Run as** (any of the run modes below), Build and Show in file manager. Opening a folder picks its first runnable file, so **F5** works straight away. `build/`, hidden folders and empty folders are left out; tick **Show other files** to see everything else. The tree follows the disk: new, renamed and deleted files show up by themselves, and a `main()` you add in VS Code gets its dot when you come back to the launcher. The folder is remembered, and `launcher_app.py <folder>` opens one directly.
 
+**Mini card.** The card button in the toolbar (or `Ctrl+Shift+M`) swaps the window for a small one to keep beside VS Code: the file, **Build**, **Run**, **Stop**, the standard, the run mode, the input box and the output. It stays on top of other windows (the pin turns that off). Choose a file from its menu, which lists the other C and C++ files of the folder, or drop one on it. Turn on **Run again on every save** and each save in VS Code runs the program. The launcher remembers that you left it as a card, and `launcher.bat --mini` (or `./launcher.sh --mini`) opens it that way.
+
 | Shortcut | Action |
 |---|---|
+| `Ctrl+Shift+M` | Mini card, and back to the full window |
 | `Ctrl+K` (or `Ctrl+P`) | Search files, recent files, run modes, standards, options and themes |
 | `Ctrl+N` | New file from a template, in the open folder |
 | `Ctrl+O` | Open a file |

@@ -22,6 +22,10 @@ class Template:
     extra: dict = field(default_factory=dict)    # other files to write next to it: suffix -> text
 
 
+# Several test cases: t, then for each one n and n numbers. The answer is each sum.
+SAMPLE_IN = "5\n3\n8 10 5\n6\n4 6 4 4 6 4\n3\n0 1 0\n2\n1 2\n3\n10 9 9\n"
+SAMPLE_OUT = "23\n28\n1\n3\n28\n"
+
 TEMPLATES: list[Template] = [
     Template("cpp_hello", "C++ program", "cpp", "main() with iostream, ready to print and read.",
              """#include <iostream>
@@ -76,6 +80,104 @@ int main() {
     return 0;
 }
 """, {".in": "2\n3\n1 2 3\n4\n10 20 30 40\n", ".out": "6\n100\n"}),
+    Template("c_contest", "Competitive programming (C)", "c",
+             "scanf/printf and several test cases. Comes with a .in file and a .out answer for Check mode.",
+             """#include <stdio.h>
+
+/* Read t test cases; for each, n numbers, and print their sum. */
+static void solve(void) {
+    int n;
+    if (scanf("%d", &n) != 1) return;
+    long long sum = 0;
+    for (int i = 0; i < n; i++) {
+        long long x;
+        if (scanf("%lld", &x) != 1) return;
+        sum += x;
+    }
+    printf("%lld\\n", sum);
+}
+
+int main(void) {
+    int t = 1;
+    if (scanf("%d", &t) != 1) return 0;
+    while (t--) solve();
+    return 0;
+}
+""", {".in": SAMPLE_IN, ".out": SAMPLE_OUT}),
+    Template("cpp_usaco", "USACO, file input/output (C++)", "cpp",
+             "Reads <name>.in and writes <name>.out, as USACO asks. F5 writes the Input box to <name>.in "
+             "and shows <name>.out.",
+             """#include <bits/stdc++.h>
+using namespace std;
+
+// USACO style: input from {{name}}.in, answer to {{name}}.out.
+// (If the problem says "standard input/output", delete the setIO line in main.)
+void setIO(const string& name) {
+    ios::sync_with_stdio(false);
+    cin.tie(nullptr);
+    if (!freopen((name + ".in").c_str(), "r", stdin)) {
+        cerr << "cannot open " << name << ".in\\n";
+        exit(1);
+    }
+    if (!freopen((name + ".out").c_str(), "w", stdout)) {
+        cerr << "cannot write " << name << ".out\\n";
+        exit(1);
+    }
+}
+
+// Read t test cases; for each, n numbers, and print their sum.
+void solve() {
+    int n;
+    cin >> n;
+    long long sum = 0;
+    for (int i = 0; i < n; i++) {
+        long long x;
+        cin >> x;
+        sum += x;
+    }
+    cout << sum << '\\n';
+}
+
+int main() {
+    setIO("{{name}}");
+    int t = 1;
+    cin >> t;
+    while (t--) solve();
+    return 0;
+}
+""", {".in": SAMPLE_IN, ".out": SAMPLE_OUT}),
+    Template("c_usaco", "USACO, file input/output (C)", "c",
+             "Reads <name>.in and writes <name>.out with freopen. F5 writes the Input box to <name>.in "
+             "and shows <name>.out.",
+             """#include <stdio.h>
+#include <stdlib.h>
+
+/* USACO style: input from {{name}}.in, answer to {{name}}.out. */
+int main(void) {
+    if (!freopen("{{name}}.in", "r", stdin)) {
+        perror("{{name}}.in");
+        return 1;
+    }
+    if (!freopen("{{name}}.out", "w", stdout)) {
+        perror("{{name}}.out");
+        return 1;
+    }
+    int t = 1;
+    if (scanf("%d", &t) != 1) return 1;
+    while (t--) {
+        int n;
+        if (scanf("%d", &n) != 1) return 1;
+        long long sum = 0;
+        for (int i = 0; i < n; i++) {
+            long long x;
+            if (scanf("%lld", &x) != 1) return 1;
+            sum += x;
+        }
+        printf("%lld\\n", sum);
+    }
+    return 0;
+}
+""", {".in": SAMPLE_IN, ".out": SAMPLE_OUT}),
     Template("cpp_class", "C++ class", "cpp", "A small class with a constructor, const methods and an operator<<.",
              """#include <cmath>
 #include <iostream>
@@ -171,7 +273,8 @@ def create(folder: Path, name: str, key: str, overwrite: bool = False) -> list[P
     t = BY_KEY[key]
     folder.mkdir(parents=True, exist_ok=True)
     src = folder / clean_name(name, t.lang)
-    files = [(src, t.body)] + [(src.with_suffix(suf), text) for suf, text in t.extra.items()]
+    body = t.body.replace("{{name}}", src.stem)        # the USACO templates open <name>.in
+    files = [(src, body)] + [(src.with_suffix(suf), text) for suf, text in t.extra.items()]
     if not overwrite:
         for path, _ in files:
             if path.exists():

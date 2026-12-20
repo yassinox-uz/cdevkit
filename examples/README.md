@@ -14,6 +14,7 @@ Small programs to check that the toolchain and the launcher work. Open any file 
 | `c/04_crash_demo.c` | C99 | The launcher's crash messages | put `null`, `divide`, `recurse` or `overflow` in Arguments |
 | `c/05_image_gradient.c` | C99 | Writing a binary file | `gradient.bmp`, a colour gradient |
 | `c/06_image_sierpinski.c` | C99 | Random numbers, fractals | `sierpinski.bmp`, the Sierpinski triangle |
+| `c/07_test_cases.c` | C99 | **Several test cases** in one input, two samples next to it | paste `07_test_cases.in` in the Input box: `5 2 1 1 1`; *Test all samples*: `✓ All 2 tests passed` |
 
 ## C++
 
@@ -27,6 +28,7 @@ Small programs to check that the toolchain and the launcher work. Open any file 
 | `cpp/06_image_mandelbrot.cpp` | C++17 | Heavy maths, optimisation | `mandelbrot.bmp` and the time taken |
 | `cpp/07_image_shapes.cpp` | C++17 | Drawing lines and circles pixel by pixel | `shapes.bmp` |
 | `cpp/08_max_subarray.cpp` | C++11 | **Test all samples**: three `.in` / `.out` pairs next to it | `✓ All 3 tests passed` |
+| `cpp/09_usaco_io.cpp` | C++11 | **USACO file input/output**: reads `09_usaco_io.in`, writes `09_usaco_io.out` | `── 09_usaco_io.out` then `3 2 2 2 2` |
 
 The images are saved as `.bmp` in the folder the program runs from. With the launcher, that is the folder of the source file. `.bmp` opens without extra software on Windows, macOS and Linux.
 
@@ -43,3 +45,7 @@ The images are saved as `.bmp` in the folder the program runs from. With the lau
    read the null pointer, and a hint says what it means.
 6. **Compare optimisation levels.** Open `cpp/06_image_mandelbrot.cpp`, choose **Compare optimisation levels**
    and set *Number of runs* to 3: one table with the time and size at `-O0`, `-O2` and `-O3`.
+7. **USACO file input and output.** Open `cpp/09_usaco_io.cpp`, paste the contents of `09_usaco_io.in` in the
+   Input box and press `F5`: the launcher writes it to `09_usaco_io.in` in `build/files/09_usaco_io/`, and
+   the program's `09_usaco_io.out` appears in the Output panel. Choose **Check against expected output** with
+   the Expected output box empty: it is compared with `09_usaco_io.out` next to the file, which stays as it was.

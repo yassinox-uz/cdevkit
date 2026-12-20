@@ -598,17 +598,263 @@ def _judge_lines(text: str) -> list[str]:
 
 
 def compare_output(actual: str, expected: str) -> tuple[bool, str]:
-    """(matches?, explanation). Like most judges, ignores spaces at line ends,
-    blank lines at the end and Windows line endings, but nothing else."""
-    got, want = _judge_lines(actual), _judge_lines(expected)
+    """(matches?, explanation). Like most judges, ignores spaces at line ends, blank lines,
+    Windows line endings and pasted oddities (non-breaking spaces, a BOM). An answer that only
+    differs in spacing between the same words (USACO's and Codeforces' checkers accept it)
+    matches too, and the explanation says so."""
+    got, want = _judge_lines(clean_text(actual)), _judge_lines(clean_text(expected))
     if got == want:
         return True, f"output matches ({len(want)} line{'s' if len(want) != 1 else ''})"
+    if got and want and " ".join(got).split() == " ".join(want).split():
+        return True, f"output matches ({len(want)} line{'s' if len(want) != 1 else ''}, ignoring spacing and blank lines)"
+    if not got:
+        return False, f"the program printed nothing, {len(want)} line{'s' * (len(want) != 1)} expected"
     for i, (g, w) in enumerate(zip(got, want), start=1):
         if g != w:
             return False, f"line {i} differs: expected {w!r}, got {g!r}"
     if len(got) < len(want):
         return False, f"output stops after {len(got)} lines, {len(want)} expected (next: {want[len(got)]!r})"
     return False, f"{len(got) - len(want)} extra line(s) after the expected {len(want)} (first: {got[len(want)]!r})"
+
+
+def output_diff(actual: str, expected: str, limit: int = 6) -> list[str]:
+    """The first lines that differ, one under the other, for a Wrong answer:
+         line 3   expected  1
+                  got       2
+    Lines are numbered as in the expected output; blank lines are skipped on both sides."""
+    got = [ln for ln in _judge_lines(clean_text(actual)) if ln]
+    want = [ln for ln in _judge_lines(clean_text(expected)) if ln]
+    rows: list[str] = []
+    shown = 0
+    for i in range(max(len(got), len(want))):
+        g = got[i] if i < len(got) else None
+        w = want[i] if i < len(want) else None
+        if g == w:
+            continue
+        if shown == limit:
+            rows.append("  ...")
+            break
+        shown += 1
+        rows.append(f"  line {i + 1:<4} expected  {w if w is not None else '(nothing more)'}")
+        rows.append(f"  {'':<9} got       {g if g is not None else '(nothing more)'}")
+    return rows
+
+
+# --------------------------------------------------------- pasted input
+# Characters a web page or a PDF puts in copied text that scanf and cin do not take for spaces.
+_SPACES = dict.fromkeys(map(ord, "\u00a0\u2007\u202f\u2009\u2002\u2003\u2004\u2005\u2006\u2008\u200a\u3000"), " ")
+_INVISIBLE = dict.fromkeys(map(ord, "\ufeff\u200b\u200c\u200d\u2060\u00ad"), None)
+_LINE_BREAKS = {ord("\u2028"): "\n", ord("\u2029"): "\n", ord("\x85"): "\n"}
+_DASHES = {0x2212: "-"}                   # a minus sign (−5) copied from a statement typeset as maths
+_CLEAN = {**_SPACES, **_INVISIBLE, **_LINE_BREAKS, **_DASHES}
+
+
+def clean_text(text: str) -> str:
+    """Text as a judge's file would hold it: Unix line ends, no BOM or zero-width characters,
+    non-breaking and other wide spaces turned into plain ones, the minus sign − into '-'."""
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    return text if text.isascii() else text.translate(_CLEAN)
+
+
+def clean_input(text: str) -> str:
+    """What the Input box sends to the program: clean_text, spaces at line ends dropped, blank
+    lines at the start and the end dropped, and one final newline, so the last number is read
+    even by a program that waits for the end of the line. Blank lines inside are kept: a
+    program that reads lines (getline, fgets) may count them."""
+    lines = [ln.rstrip() for ln in clean_text(text).split("\n")]
+    while lines and not lines[0]:
+        lines.pop(0)
+    while lines and not lines[-1]:
+        lines.pop()
+    return "\n".join(lines) + "\n" if lines else ""
+
+
+def clean_input_bytes(data: bytes) -> bytes:
+    """A sample file as the program should read it: without the BOM Notepad may save at its
+    start (cin >> n fails on it), with Unix line ends, the pasted oddities of clean_text
+    removed and a final newline. A file that is not UTF-8 text is left as it is."""
+    if data.startswith(b"\xef\xbb\xbf"):
+        data = data[3:]
+    if not data.isascii() or b"\r" in data:
+        try:
+            data = clean_text(data.decode("utf-8")).encode("utf-8")
+        except UnicodeDecodeError:            # Windows-1252 or Latin-1: 0xA0 is their non-breaking space
+            data = data.replace(b"\r\n", b"\n").replace(b"\xa0", b" ")
+    if data and not data.endswith(b"\n"):
+        data += b"\n"
+    return data
+
+
+# --------------------------------------------------------- file input and output (USACO)
+@dataclass(frozen=True)
+class FileIO:
+    """The files a program reads and writes instead of stdin and stdout, as USACO asked
+    until 2020 (freopen("paint.in", "r", stdin)) and many courses still do."""
+    input: str | None = None
+    output: str | None = None
+
+    def __bool__(self) -> bool:
+        return bool(self.input or self.output)
+
+
+_COMMENT_OR_STRING = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'', re.S)
+
+
+def _strip_comments(code: str) -> str:
+    return _COMMENT_OR_STRING.sub(lambda m: m.group(0) if m.group(0)[0] in "\"'" else " ", code)
+
+
+def _active_code(code: str, defines: set[str]) -> str:
+    """The lines the preprocessor keeps, for the simple conditions around file input:
+    #ifdef / #ifndef NAME, #if defined(NAME), #if 0 / 1, #else, #elif, #endif.
+    A condition it cannot judge counts as true. ONLINE_JUDGE and the like are not defined here."""
+    out: list[str] = []
+    stack: list[list[bool]] = []          # [this branch active, a branch already taken]
+
+    def judge(cond: str) -> bool:
+        cond = cond.strip()
+        m = re.fullmatch(r"(!?)\s*defined\s*\(?\s*(\w+)\s*\)?", cond)
+        if m:
+            return (m.group(2) in defines) != bool(m.group(1))
+        if re.fullmatch(r"\d+", cond):
+            return int(cond) != 0
+        return True
+    for line in code.split("\n"):
+        s = line.strip()
+        m = re.match(r"#\s*(ifdef|ifndef|if|elif|else|endif)\b(.*)", s)
+        if m:
+            kind, rest = m.groups()
+            if kind in ("ifdef", "ifndef", "if"):
+                name = rest.strip().split()[0] if rest.strip() else ""
+                val = ((name in defines) if kind == "ifdef" else (name not in defines) if kind == "ifndef"
+                       else judge(rest))
+                stack.append([val, val])
+            elif stack and kind == "elif":
+                val = not stack[-1][1] and judge(rest)
+                stack[-1] = [val, stack[-1][1] or val]
+            elif stack and kind == "else":
+                stack[-1] = [not stack[-1][1], True]
+            elif stack and kind == "endif":
+                stack.pop()
+            continue
+        if all(active for active, _ in stack):
+            out.append(line)
+    return "\n".join(out)
+
+
+_NAME = r'"([^"\n]+)"'
+_IN_PATTERNS = [
+    rf'\bfreopen\s*\(\s*{_NAME}\s*,\s*"r[^"]*"\s*,\s*stdin\s*\)',
+    rf'\b(?:std\s*::\s*)?(?:ifstream|fstream)\s+\w+\s*[({{]\s*{_NAME}',
+    rf'\bfopen\s*\(\s*{_NAME}\s*,\s*"r[^"]*"\s*\)',
+    rf'\.open\s*\(\s*{_NAME}\s*[,)]',                           # fin.open("paint.in")
+]
+_OUT_PATTERNS = [
+    rf'\bfreopen\s*\(\s*{_NAME}\s*,\s*"[wa][^"]*"\s*,\s*stdout\s*\)',
+    rf'\b(?:std\s*::\s*)?ofstream\s+\w+\s*[({{]\s*{_NAME}',
+    rf'\bfopen\s*\(\s*{_NAME}\s*,\s*"[wa][^"]*"\s*\)',
+]
+
+
+def detect_file_io(source: str, flags: str = "") -> FileIO:
+    """Which file the program reads instead of stdin, and which it writes instead of stdout.
+
+    Finds freopen("x.in", "r", stdin), ifstream fin("x.in"), fopen("x.in", "r") and their
+    output twins, and the USACO Guide's setIO("x") (freopen((s + ".in").c_str(), ...)).
+    Commented-out lines, and lines inside #ifdef LOCAL when -DLOCAL is not among `flags`, do not
+    count; inside #ifndef ONLINE_JUDGE they do (that macro is only defined on the judge)."""
+    defines = set(re.findall(r"-D\s*(\w+)", flags))
+    code = _active_code(_strip_comments(source), defines)
+
+    def first(patterns: list[str], kind: str) -> str | None:
+        hits = []
+        for pat in patterns:
+            for m in re.finditer(pat, code):
+                name = m.group(1)
+                if kind == "in" and name.endswith((".out", ".ans")):
+                    continue                          # fin.open("x.out") reading back its own output
+                if kind == "in" and pat.startswith(r"\.open") and not name.endswith((".in", ".txt", ".dat")):
+                    continue
+                hits.append((m.start(), name))
+        return min(hits)[1] if hits else None
+    inp, out = first(_IN_PATTERNS, "in"), first(_OUT_PATTERNS, "out")
+    if not inp and not out and re.search(r'\+\s*"\.in"', code):
+        # setIO("paint"): a function builds the names. Take the string passed to a function that
+        # takes a string, and that is called with a plain name.
+        for m in re.finditer(r'\b(\w+)\s*\(\s*"([\w\-]+)"\s*\)', code):
+            fn, stem = m.groups()
+            if re.search(rf'\b{fn}\s*\(\s*(?:const\s+)?(?:std\s*::\s*)?(?:string|char\s*(?:const\s*)?\*)', code):
+                inp = f"{stem}.in"
+                out = f"{stem}.out" if re.search(r'\+\s*"\.out"', code) else None
+                break
+    return FileIO(inp, out)
+
+
+def file_io_for(main: Path, flags: str = "") -> FileIO:
+    try:
+        return detect_file_io(main.read_text(encoding="utf-8", errors="replace"), flags)
+    except OSError:
+        return FileIO()
+
+
+def io_folder(main: Path) -> Path:
+    """Where a program that reads and writes files runs: build/files/<name>/ next to it, so its
+    answer never overwrites a <name>.out kept as the expected output, and the folder stays clean."""
+    return main.parent / "build" / "files" / main.stem
+
+
+def _plain_name(name: str) -> bool:
+    return bool(name) and Path(name).name == name and not Path(name).is_absolute()
+
+
+def stage_input(io: FileIO, main: Path, data: bytes | None) -> tuple[Path | None, str]:
+    """Before a run of a program with file input/output: the folder to run it in, with `data`
+    (the Input box, a sample) written to the file it reads. With no data, <input> next to the
+    source is copied there. With neither, the program would read nothing (cin >> n fails and n
+    is garbage, often an endless loop), so (None, why) is returned and it is not run.
+    A name with a folder in it ("../data/x.in") is left to the program: it runs next to its source."""
+    if not io:
+        return main.parent, ""
+    if not all(_plain_name(n) for n in (io.input, io.output) if n):
+        return main.parent, ""
+    folder = io_folder(main)
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        if io.output:
+            remove_output_file(io, folder)            # an old answer must not pass for this run's
+        if not io.input:
+            return folder, ""
+        target = folder / io.input
+        if data is not None and data.strip():
+            target.write_bytes(data)
+            return folder, f"Input box → {io.input}"
+        beside = main.parent / io.input
+        if beside.is_file():
+            target.write_bytes(clean_input_bytes(beside.read_bytes()))
+            return folder, f"Input from {io.input}"
+    except OSError as exc:
+        return None, f"cannot prepare {folder}: {exc}"
+    return None, (f"the program reads its input from {io.input} (freopen or ifstream), not from the keyboard, "
+                  f"and there is no {io.input} next to {main.name}. Type the input in the Input box: it is "
+                  f"written to {io.input} for the run.")
+
+
+def read_output_file(io: FileIO, folder: Path) -> str | None:
+    """After a run: what the program wrote to its output file (None: it wrote none)."""
+    if not io.output:
+        return None
+    try:
+        return (folder / io.output).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+
+
+def remove_output_file(io: FileIO, folder: Path) -> None:
+    if io.output:
+        try:
+            (folder / io.output).unlink()
+        except OSError:
+            pass
 
 
 def timing_summary(times: list[float]) -> str:

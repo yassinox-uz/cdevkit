@@ -23,6 +23,7 @@ import subprocess
 import sys
 import threading
 import time
+from dataclasses import replace
 from pathlib import Path
 
 from . import __version__, codetools, fuzzy, hints, pick, system, templates, toolchain
@@ -255,7 +256,7 @@ def footer(rc: int | None, took: float, peak: int | None, ctx: Context, stopped:
 
 
 def run_interactive(ctx: Context, exe: Path, args: list[str], stdin_file: Path | None,
-                    limit: float = 0, quiet: bool = False) -> int:
+                    limit: float = 0, quiet: bool = False, cwd: Path | None = None) -> int:
     """Run in this terminal: the program reads the keyboard (or `stdin_file`) and prints here.
     Ctrl+C stops the program, not cdk, which then reports it. Returns cdk's exit code."""
     cmd = [str(exe), *args]
@@ -270,7 +271,7 @@ def run_interactive(ctx: Context, exe: Path, args: list[str], stdin_file: Path |
     try:
         start = time.perf_counter()
         try:
-            proc = subprocess.Popen(cmd, cwd=ctx.file.parent, env=ctx.env(), stdin=stdin)
+            proc = subprocess.Popen(cmd, cwd=cwd or ctx.file.parent, env=ctx.env(), stdin=stdin)
         except OSError as exc:
             raise CliError(f"could not start {exe.name}: {exc}", 1) from None
         # Only now: an ignored signal is inherited, and the program must still stop on Ctrl+C.
@@ -312,7 +313,7 @@ def run_interactive(ctx: Context, exe: Path, args: list[str], stdin_file: Path |
 
 
 def run_quiet(ctx: Context, exe: Path, args: list[str], data: bytes, limit: float,
-              env: dict | None = None) -> toolchain.RunResult:
+              env: dict | None = None, cwd: Path | None = None) -> toolchain.RunResult:
     """Run with `data` on stdin and the output kept, not shown: for tests and timings.
     The program gets its own process group, so a time limit stops it and its children."""
     cmd = [str(exe), *args]
@@ -322,7 +323,7 @@ def run_quiet(ctx: Context, exe: Path, args: list[str], data: bytes, limit: floa
         stats = exe.parent / f".{exe.name}.{os.getpid()}-{threading.get_ident()}.mem"
         cmd = [helper, str(stats), *cmd]
     try:
-        proc = subprocess.Popen(cmd, cwd=ctx.file.parent, env=env or system.toolchain_env(),
+        proc = subprocess.Popen(cmd, cwd=cwd or ctx.file.parent, env=env or system.toolchain_env(),
                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 **({"creationflags": system.CREATE_NO_WINDOW} if system.IS_WINDOWS
                                    else {"start_new_session": True}))
@@ -375,9 +376,70 @@ def input_bytes(path: Path | None) -> bytes:
     if not path:
         return b""
     try:
-        return path.read_bytes()
+        return toolchain.clean_input_bytes(path.read_bytes())
     except OSError as exc:
         raise CliError(f"cannot read {path}: {exc}") from None
+
+
+def pasted_input(ctx: Context) -> Path:
+    """--paste: the clipboard (a sample copied from the problem's page), cleaned like the
+    launcher's Input box, in build/<name>.paste.in, to send to the program."""
+    text = system.read_clipboard()
+    if text is None:
+        raise CliError("cannot read the clipboard" + (": install wl-clipboard, xclip or xsel" if system.IS_LINUX else ""))
+    text = toolchain.clean_input(text)
+    if not text:
+        raise CliError("the clipboard is empty: copy the sample input first")
+    path = ctx.file.parent / "build" / f"{ctx.file.stem}.paste.in"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
+    lines = text.count("\n")
+    note(f"Input from the clipboard: {lines} line{'s' * (lines != 1)}, {len(text.split())} values")
+    return path
+
+
+def chosen_input(ctx: Context, args: argparse.Namespace) -> Path | None:
+    """The file to send to the program: -i FILE, or --paste (the clipboard), or None."""
+    if getattr(args, "paste", False):
+        if getattr(args, "input", None):
+            raise CliError("use -i FILE or --paste, not both")
+        return pasted_input(ctx)
+    if getattr(args, "input", None):
+        path = Path(args.input)
+        if not path.is_file():
+            raise CliError(f"no input file {path}")
+        return path
+    return None
+
+
+def io_folder(ctx: Context, plan: Plan, stdin: Path | None) -> tuple[toolchain.FileIO, Path]:
+    """For a program that reads and writes files (USACO's freopen("paint.in", ...)): its input
+    file written into build/files/<name>/, the folder it runs in. Otherwise the source's folder."""
+    io = toolchain.file_io_for(ctx.file, plan.opts.extra_flags)
+    if not io:
+        return io, plan.cwd
+    folder, msg = toolchain.stage_input(io, ctx.file, input_bytes(stdin) if stdin else None)
+    if folder is None:
+        raise CliError(msg + " Or give it with -i FILE or --paste.")
+    if folder != plan.cwd:
+        note(f"note: {ctx.file.name} reads {io.input or 'stdin'} and writes {io.output or 'stdout'}; "
+             f"it runs in {_rel(folder, plan.cwd)}.")
+    if msg:
+        note(msg.replace("Input box", stdin.name if stdin else "Input box"))
+    return io, folder
+
+
+def show_output_file(io: toolchain.FileIO, folder: Path) -> None:
+    """What the program wrote to its output file, on stdout as if it had printed it."""
+    if not io.output:
+        return
+    text = toolchain.read_output_file(io, folder)
+    if text is None:
+        note(f"note: the program did not write {io.output}.")
+        return
+    say(f"── {io.output} " + "─" * max(4, 28 - len(io.output)), Style.DIM)
+    sys.stdout.write(text if not text or text.endswith("\n") else text + "\n")
+    sys.stdout.flush()
 
 
 def time_limit(args: argparse.Namespace, ctx: Context, default: float = 0) -> float:
@@ -412,14 +474,15 @@ def cmd_run(args: argparse.Namespace) -> int:
     plan = ctx.plan()
     if not ensure_built(ctx, plan, quiet=args.quiet):
         return 1
+    stdin = chosen_input(ctx, args)
+    io, folder = io_folder(ctx, plan, stdin)
     if not args.quiet:
         shown = system.format_cmd([plan.out.name, *args.program_args])
-        note(f"$ {shown}" + (f" < {args.input}" if args.input else ""))
+        note(f"$ {shown}" + (f" < {_rel(stdin, Path.cwd())}" if stdin and not io.input else ""))
         say(RULE, Style.DIM)
-    stdin = Path(args.input) if args.input else None
-    if stdin and not stdin.is_file():
-        raise CliError(f"no input file {stdin}")
-    return run_interactive(ctx, plan.out, args.program_args, stdin, time_limit(args, ctx), args.quiet)
+    code = run_interactive(ctx, plan.out, args.program_args, stdin, time_limit(args, ctx), args.quiet, folder)
+    show_output_file(io, folder)
+    return code
 
 
 def _rel(path: Path, folder: Path) -> str:
@@ -482,6 +545,10 @@ def judge(ctx: Context, plan: Plan, args: argparse.Namespace) -> tuple[int, int]
         raise CliError(f"no samples found for {ctx.file.name}. Put them next to it as {stem}.in + {stem}.out, "
                        f"{stem}.2.in + {stem}.2.out..., or in a tests/ folder as 1.in + 1.out...", 1)
     limit = time_limit(args, ctx, TEST_LIMIT_DEFAULT)
+    io = toolchain.file_io_for(ctx.file, plan.opts.extra_flags)
+    if io:
+        note(f"note: {ctx.file.name} reads {io.input or 'stdin'} and writes {io.output or 'stdout'}: each sample "
+             f"is written to {io.input or 'stdin'} in {_rel(toolchain.io_folder(ctx.file), plan.cwd)}.")
     n = len(samples)
     note(f"$ {system.format_cmd([plan.out.name, *args.program_args])}   on {n} sample{'s' * (n != 1)}, "
          f"time limit {limit:g} s")
@@ -492,12 +559,18 @@ def judge(ctx: Context, plan: Plan, args: argparse.Namespace) -> tuple[int, int]
     env = ctx.env(plan)
     for i, smp in enumerate(samples, start=1):
         try:
-            data = smp.input.read_bytes() if smp.input else b""
+            data = toolchain.clean_input_bytes(smp.input.read_bytes()) if smp.input else b""
             expected = smp.expected.read_text(encoding="utf-8", errors="replace")
         except OSError as exc:
             err(f"{smp.name}: cannot read the sample: {exc}")
             continue
-        res = run_quiet(ctx, plan.out, args.program_args, data, limit, env)
+        folder = plan.cwd
+        if io:
+            folder = toolchain.stage_input(io, ctx.file, data)[0] or toolchain.io_folder(ctx.file)
+        res = run_quiet(ctx, plan.out, args.program_args, data, limit, env, folder)
+        written = toolchain.read_output_file(io, folder)
+        if written is not None:
+            res = replace(res, output=written)
         code, why = toolchain.verdict(res, expected)
         passed += code == "AC"
         slowest = max(slowest, res.seconds)
@@ -507,6 +580,9 @@ def judge(ctx: Context, plan: Plan, args: argparse.Namespace) -> tuple[int, int]
         say(line, Style.GREEN if code == "AC" else Style.RED)
         if code != "AC":
             say(f"        {why}")
+            if code == "WA":
+                for diff in toolchain.output_diff(res.output, expected, 3):
+                    say(f"      {diff}", Style.DIM)
             if code == "RE":
                 for out_line in res.output.rstrip().splitlines()[-3:]:
                     say(f"        │ {out_line[:200]}", Style.DIM)
@@ -541,11 +617,13 @@ def cmd_bench(args: argparse.Namespace) -> int:
     if not ensure_built(ctx, plan):
         return 1
     runs = args.runs or int(ctx.settings.get("bench_runs", 10) or 10)
-    data = input_bytes(Path(args.input) if args.input else None)
+    stdin = chosen_input(ctx, args)
+    data = input_bytes(stdin)
+    _, folder = io_folder(ctx, plan, stdin)
     note(f"$ {system.format_cmd([plan.out.name, *args.program_args])}   × {runs}, output hidden")
     times: list[float] = []
     for i in range(1, runs + 1):
-        res = run_quiet(ctx, plan.out, args.program_args, data, 0)
+        res = run_quiet(ctx, plan.out, args.program_args, data, 0, cwd=folder)
         if res.rc != 0:
             err(f"run {i} failed, {toolchain.describe_exit(res.rc) if res.rc is not None else 'did not start'}")
             return 1
@@ -559,7 +637,9 @@ def cmd_compare(args: argparse.Namespace) -> int:
     ctx = context(args)
     plan = ctx.plan()
     runs = args.runs or int(ctx.settings.get("bench_runs", 10) or 10)
-    data = input_bytes(Path(args.input) if args.input else None)
+    stdin = chosen_input(ctx, args)
+    data = input_bytes(stdin)
+    _, folder = io_folder(ctx, plan, stdin)
     rows: list[tuple[str, list[float], int]] = []
     for level in toolchain.COMPARE_LEVELS:
         opts = toolchain.compare_options(plan.opts, level)
@@ -573,7 +653,7 @@ def cmd_compare(args: argparse.Namespace) -> int:
             continue
         times: list[float] = []
         for _ in range(runs):
-            res = run_quiet(ctx, out, args.program_args, data, 0)
+            res = run_quiet(ctx, out, args.program_args, data, 0, cwd=folder)
             if res.rc != 0:
                 err(f"{level}: {toolchain.describe_exit(res.rc) if res.rc is not None else 'did not start'}")
                 times = []
@@ -732,7 +812,7 @@ def cmd_watch(args: argparse.Namespace) -> int:
     ctx = context(args)
     plan = ctx.plan()
     sample_in, _ = toolchain.sample_files(ctx.file)
-    stdin_path = Path(args.input) if args.input else sample_in
+    stdin_path = chosen_input(ctx, args) or sample_in
     clear = not args.no_clear and sys.stderr.isatty()
     say(f"Watching {ctx.file.name}: {'testing' if args.test else 'running'} on every save. Ctrl+C to stop.",
         Style.BOLD)
@@ -749,13 +829,20 @@ def cmd_watch(args: argparse.Namespace) -> int:
                     except CliError as exc:
                         err(str(exc))
                 else:
-                    if stdin_path:
+                    try:
+                        io, folder = io_folder(ctx, plan, stdin_path)
+                    except CliError as exc:
+                        err(str(exc))
+                        io, folder = toolchain.FileIO(), None
+                    if folder and stdin_path and not io.input:
                         note(f"Input from {stdin_path.name}")
-                    stdin = open(stdin_path, "rb") if stdin_path and stdin_path.is_file() else subprocess.DEVNULL
+                    stdin = (open(stdin_path, "rb") if folder and stdin_path and stdin_path.is_file()
+                             else subprocess.DEVNULL)
                     start = time.perf_counter()
-                    proc = subprocess.Popen([str(plan.out), *args.program_args], cwd=plan.cwd, env=ctx.env(plan),
-                                            stdin=stdin,
-                                            **({} if system.IS_WINDOWS else {"start_new_session": True}))
+                    if folder:                        # None: it reads a file nobody gave it (said above)
+                        proc = subprocess.Popen([str(plan.out), *args.program_args], cwd=folder, env=ctx.env(plan),
+                                                stdin=stdin,
+                                                **({} if system.IS_WINDOWS else {"start_new_session": True}))
                     if stdin is not subprocess.DEVNULL:
                         stdin.close()
             seen = _watched(plan)
@@ -763,6 +850,8 @@ def cmd_watch(args: argparse.Namespace) -> int:
                 if proc and proc.poll() is not None:
                     footer(proc.returncode, time.perf_counter() - start, None, ctx)
                     proc = None
+                    if not args.test and folder:
+                        show_output_file(io, folder)
                 time.sleep(0.25)
                 now = _watched(plan)
                 if now != seen:
@@ -841,7 +930,10 @@ def _build_opts(p: argparse.ArgumentParser) -> None:
 
 
 def _run_opts(p: argparse.ArgumentParser, limit: bool = True, runs: bool = False) -> None:
-    p.add_argument("-i", "--input", metavar="FILE", help="send FILE to the program's stdin")
+    p.add_argument("-i", "--input", metavar="FILE",
+                   help="send FILE to the program's stdin (or write it to the file it reads, USACO style)")
+    p.add_argument("-p", "--paste", action="store_true",
+                   help="send the clipboard instead: copy the sample from the problem's page, then cdk -p")
     if limit:
         p.add_argument("-t", "--time-limit", type=float, metavar="SEC", help="stop the program after SEC seconds")
     if runs:
@@ -858,6 +950,7 @@ def build_parser() -> argparse.ArgumentParser:
                 "  cdk run main.cpp -- 5   run with the argument 5\n"
                 "  cdk r -O2 -s 17 sol     run sol.cpp built with -O2 -std=c++17\n"
                 "  cdk test                judge every sample (1.in/1.out, tests/...)\n"
+                "  cdk -p sol              run sol.cpp with the clipboard as its input\n"
                 "  cdk watch -T            re-test on every save\n"
                 "  cdk cmd sol             print the GCC command for sol.cpp\n"
                 "Everything after -- goes to your program. Messages go to stderr, the program's output to stdout."))

@@ -514,6 +514,48 @@ class LauncherWindowTests(unittest.TestCase):
         self.assertIn("wrong answer", out)
         self.assertIn("line 1 differs", out)
 
+    TEST_CASES = ('#include <stdio.h>\nint main(void){int t;if(scanf("%d",&t)!=1)return 1;'
+                  'while(t--){int n;long long s=0,x;scanf("%d",&n);for(int i=0;i<n;i++){scanf("%lld",&x);s+=x;}'
+                  'printf("%lld\\n",s);}return 0;}\n')
+    PASTED = "5\r\n3\r\n8\u00a010 5\r\n\r\n6\r\n4 6 4 4 6 4\r\n3\r\n0 1 0\r\n2\r\n1 2\r\n3\r\n10 9 9"
+
+    def test_pasted_test_cases_are_read(self):
+        """1.8.0: a sample pasted from a web page (non-breaking space, blank line, no final newline)."""
+        self.source("cases.c", self.TEST_CASES)
+        self.window.stdin_box.setPlainText(self.PASTED)
+        self.assertIn("11 lines, 23 values", self.window.stdin_label.text())   # the blank line is not counted
+        self.assertGreater(self.window.stdin_box.height(), 80)          # the box grew to show it
+        out = self.run_and_wait()
+        self.assertIn("23\n28\n1\n3\n28", out)
+        self.set_mode("check")
+        self.window.expected_box.setPlainText("23 28 1 3 28")
+        self.assertIn("Accepted", self.run_and_wait())
+        self.window.expected_box.setPlainText("23\n28\n2\n3\n28")
+        out = self.run_and_wait()
+        self.assertIn("Wrong answer".lower(), out.lower())
+        self.assertIn("line 3", out)
+
+    def test_usaco_file_io_uses_the_input_box(self):
+        """1.8.0: freopen("paint.in"): the Input box is written to paint.in, paint.out is shown."""
+        code = self.TEST_CASES.replace("int main(void){", 'int main(void){if(!freopen("paint.in","r",stdin))'
+                                       'return 9;freopen("paint.out","w",stdout);')
+        self.source("paint.c", code)
+        self.assertIn("written to paint.in", self.window.stdin_label.text())
+        out = self.run_and_wait()                       # nothing to read: not run, and it says why
+        self.assertIn("reads its input from paint.in", out)
+        self.window.stdin_box.setPlainText(self.PASTED)
+        out = self.run_and_wait()
+        self.assertIn("── paint.out", out)
+        self.assertIn("23\n28\n1\n3\n28", out)
+        (self.dir / "paint.out").write_text("23\n28\n1\n3\n28\n")
+        self.set_mode("check")
+        self.window.stdin_box.setPlainText("")
+        (self.dir / "paint.in").write_text(self.PASTED)
+        self.assertIn("Accepted", self.run_and_wait())
+        self.set_mode("tests")
+        self.assertIn("All 1 tests passed", self.run_and_wait())
+        self.assertEqual((self.dir / "paint.out").read_text(), "23\n28\n1\n3\n28\n")
+
     def test_check_mode_reads_sample_files(self):
         self.source("echo.c", '#include <stdio.h>\nint main(void){int n;scanf("%d",&n);'
                               'printf("%d\\n",n+1);return 0;}\n')
@@ -951,6 +993,58 @@ class LauncherWindowTests(unittest.TestCase):
         import threading
         threading.Thread(target=lambda: self.window.tasks.log("from a thread")).start()   # queued wake-up
         self.assertTrue(wait_until(lambda: "from a thread" in self.window.console.toPlainText(), 5))
+
+
+    # ------------------------------------------------------------ mini card
+    def test_mini_card_runs_c_and_cpp(self):
+        self.source("m.c", '#include <stdio.h>\nint main(void){puts("card c");return 0;}\n')
+        self.window.show_mini()
+        self.assertTrue(self.window.mini.isVisible())
+        self.assertFalse(self.window.isVisible())
+        self.assertIs(self.window.console.window(), self.window.mini)
+        self.assertIs(self.window.b_run.window(), self.window.mini)
+        self.assertIn("card c", self.run_and_wait())
+        self.source("m.cpp", '#include <cstdio>\nint main(){std::puts("card cpp");}\n')
+        self.assertEqual(self.window.mini.b_file.text(), "m.cpp")
+        self.assertEqual([p.name for p in self.window.mini.folder_sources()], ["m.c", "m.cpp"])
+        self.assertIn("card cpp", self.run_and_wait())
+        self.window.leave_mini()
+
+    def test_leaving_the_mini_card_puts_everything_back(self):
+        w = self.window
+        moved = (w.activity, w.b_build, w.b_run, w.b_stop, w.std, w.mode_box, w.stdin_box, w.console,
+                 w.switch_rows["run_on_save"])
+
+        def places():
+            return [(m.parentWidget(), m.parentWidget().layout().indexOf(m)) for m in moved]
+        before = places()
+        for _ in range(2):
+            w.show_mini()
+            w.leave_mini()
+            self.assertEqual(places(), before)
+        self.assertTrue(w.isVisible())
+        self.assertFalse(w.mini.isVisible())
+        self.assertTrue(w.stdin_box.isVisibleTo(w))
+        self.assertTrue(w.activity.file.isVisibleTo(w))
+
+    def test_mini_card_follows_a_save_made_elsewhere(self):
+        src = self.source("w.c", '#include <stdio.h>\nint main(void){puts("first");return 0;}\n')
+        self.window.checks["run_on_save"].setChecked(True)
+        try:
+            self.window.show_mini()
+            time.sleep(0.05)
+            src.write_text('#include <stdio.h>\nint main(void){puts("second");return 0;}\n')
+            self.assertTrue(wait_until(lambda: "second" in self.window.console.toPlainText()
+                                       and idle(self.window.tasks), 60))
+        finally:
+            self.window.checks["run_on_save"].setChecked(False)
+            self.window.leave_mini()
+
+    def test_closing_the_mini_card_remembers_it(self):
+        self.window.show_mini()
+        self.window.mini.close()
+        self.assertTrue(self.window.settings.get("mini"))
+        self.assertFalse(self.window.mini.isVisible())
 
 
 @unittest.skipUnless(HAS_QT, "PySide6 not installed")
