@@ -320,9 +320,10 @@ class EndToEndTests(unittest.TestCase):
         self.assertEqual(res.returncode, 3, res.stderr)
 
     USACO = ('#include <cstdio>\nint main() {\n  if (!freopen("paint.in", "r", stdin)) return 9;\n'
-             '  freopen("paint.out", "w", stdout);\n  int t; std::scanf("%d", &t);\n'
-             '  while (t--) { int n; long long s = 0, x; std::scanf("%d", &n);\n'
-             '    for (int i = 0; i < n; i++) { std::scanf("%lld", &x); s += x; }\n'
+             '  if (!freopen("paint.out", "w", stdout)) return 8;\n'
+             '  int t; if (std::scanf("%d", &t) != 1) return 1;\n'
+             '  while (t--) { int n; long long s = 0, x; if (std::scanf("%d", &n) != 1) return 1;\n'
+             '    for (int i = 0; i < n; i++) { if (std::scanf("%lld", &x) != 1) return 1; s += x; }\n'
              '    std::printf("%lld\\n", s); }\n}\n')
     SAMPLE = "5\n3\n8 10 5\n6\n4 6 4 4 6 4\n3\n0 1 0\n2\n1 2\n3\n10 9 9\n"
 
