@@ -514,8 +514,11 @@ class LauncherWindowTests(unittest.TestCase):
         self.assertIn("wrong answer", out)
         self.assertIn("line 1 differs", out)
 
+    # Every return value checked: glibc marks freopen and scanf warn_unused_result, which fails the
+    # build on Linux at -O2 when an earlier test left "Treat warnings as errors" on.
     TEST_CASES = ('#include <stdio.h>\nint main(void){int t;if(scanf("%d",&t)!=1)return 1;'
-                  'while(t--){int n;long long s=0,x;scanf("%d",&n);for(int i=0;i<n;i++){scanf("%lld",&x);s+=x;}'
+                  'while(t--){int n;long long s=0,x;if(scanf("%d",&n)!=1)return 1;'
+                  'for(int i=0;i<n;i++){if(scanf("%lld",&x)!=1)return 1;s+=x;}'
                   'printf("%lld\\n",s);}return 0;}\n')
     PASTED = "5\r\n3\r\n8\u00a010 5\r\n\r\n6\r\n4 6 4 4 6 4\r\n3\r\n0 1 0\r\n2\r\n1 2\r\n3\r\n10 9 9"
 
@@ -538,7 +541,7 @@ class LauncherWindowTests(unittest.TestCase):
     def test_usaco_file_io_uses_the_input_box(self):
         """1.8.0: freopen("paint.in"): the Input box is written to paint.in, paint.out is shown."""
         code = self.TEST_CASES.replace("int main(void){", 'int main(void){if(!freopen("paint.in","r",stdin))'
-                                       'return 9;freopen("paint.out","w",stdout);')
+                                       'return 9;if(!freopen("paint.out","w",stdout))return 8;')
         self.source("paint.c", code)
         self.assertIn("written to paint.in", self.window.stdin_label.text())
         out = self.run_and_wait()                       # nothing to read: not run, and it says why
