@@ -704,6 +704,26 @@ class CodeToolTests(unittest.TestCase):
         self.assertEqual(lines, ["sq:", "    ; 2: return x * x;",
                                  "        imul ecx, ecx", "        ret"])
 
+    def test_clean_assembly_reads_llvm_on_macos(self):
+        """LDC on a Mac: its own section names, local labels and ';' comments."""
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "a.d"
+            src.write_text("int one() {\n    return 1;\n}\n")
+            asm = ('\t.section\t__TEXT,__text,regular,pure_instructions\n'
+                   '\t.globl\t__D1a3oneFZi\n'
+                   '__D1a3oneFZi:                          ; @_D1a3oneFZi\n'
+                   'Lfunc_begin0:\n'
+                   '\t.file\t1 "/tmp" "a.d"\n'
+                   '\t.loc\t1 2 5 prologue_end\n'
+                   'Ltmp0:\n'
+                   '\tmov\tw0, #1\n'
+                   '\tret\n'
+                   '\t.section\t__TEXT,__const\n'
+                   'l_data:\n'
+                   '\t.long\t7\n')
+            out = codetools.clean_assembly(asm, src)
+        self.assertEqual(out, ["__D1a3oneFZi:", "    ; 2: return 1;", "        mov w0, #1", "        ret"])
+
     @unittest.skipUnless(HAS_GCC, "GCC not installed")
     def test_real_assembly_has_source_lines(self):
         with tempfile.TemporaryDirectory() as d:

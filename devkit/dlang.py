@@ -332,9 +332,13 @@ def clean_listing(text: str, module: str) -> list[str]:
 
 
 def demangle(text: str) -> str:
-    """_D1a3sumFAiZi -> a.sum(int[]), with binutils' c++filt when it is there."""
+    """_D1a3sumFAiZi -> a.sum(int[]), with binutils' c++filt when it is there. LLVM's (macOS) has
+    no "-s dlang" and reads D names by itself; its answer to that option is the word "dlang"."""
     filt = system.find_tool("c++filt")
     if not filt:
         return text
-    rc, out = system.run_capture([filt, "-s", "dlang"], env=system.toolchain_env(), timeout=30, input_text=text)
-    return out if rc == 0 and out.strip() else text
+    for options in (["-s", "dlang"], []):
+        rc, out = system.run_capture([filt, *options], env=system.toolchain_env(), timeout=30, input_text=text)
+        if rc == 0 and len(out.splitlines()) == len(text.splitlines()):    # one line out for each line in
+            return out
+    return text

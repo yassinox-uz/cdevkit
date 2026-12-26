@@ -30,6 +30,9 @@ languages. New features, nothing removed, so a minor version.
 - The explorer's summary names only the languages a folder uses.
 
 ### Fixed
+- macOS: with Homebrew's LLVM installed (LDC brings it), GCC could link with LLVM's `dsymutil`, which crashed on
+  some builds. LLVM's folder now comes after the system's tools.
+- macOS on Apple silicon: **Show assembly** cut instructions off at `#`, losing their numbers.
 - A new file named `x.d` with a C++ template, or the opposite, gets the extension of its language.
 
 ## [1.8.0] - 2026-12-20

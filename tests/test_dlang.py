@@ -459,7 +459,8 @@ class BuildTests(unittest.TestCase):
         done = self.cdk("asm", "sums.d")
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("ret", done.stdout)
-        if system.find_tool("c++filt"):
+        filt = system.find_tool("c++filt")
+        if filt and "GNU" in system.run_capture([filt, "--version"])[1]:   # LLVM's gives less detail
             self.assertIn("sums.sum(int[])", done.stdout)
 
     def test_vec(self):
