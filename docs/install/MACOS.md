@@ -70,6 +70,15 @@ Replace `15` with the number from step 2. You should see `Hello from C++!`.
 
 ## 4. Optional packs
 
+### D language
+
+```bash
+brew install ldc dub
+code --install-extension webfreak.code-d
+```
+
+Check with `ldc2 --version`.
+
 **Code quality**
 
 ```bash

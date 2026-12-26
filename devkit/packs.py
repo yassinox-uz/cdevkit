@@ -169,6 +169,22 @@ EXT_ERRORLENS = Component(
     extension="usernamehw.errorlens", requires=("vscode",),
 )
 
+# --------------------------------------------------------------------- D
+DLANG = Component(
+    "dlang", "D compiler", "Compiles D: DMD on Windows, LDC on macOS, GDC (part of GCC) on Linux", "D", "toolchain",
+    winget="Dlang.DMD", brew=("ldc",), apt=("gdc",), dnf=("gcc-gdc",), pacman=("gcc-d",),
+    probe=("dmd", r"C:\D\dmd2\windows\bin64\dmd.exe", r"C:\D\dmd2\windows\bin\dmd.exe"),
+    requires=("homebrew",),
+)
+DUB = Component(
+    "dub", "DUB", "D's build tool and package manager (on Windows it comes with DMD)", "DU", "build",
+    brew=("dub",), apt=("dub",), dnf=("dub",), pacman=("dub",), requires=("homebrew",),
+)
+EXT_D = Component(
+    "ext-code-d", "code-d extension", "Completion, errors and formatting for D in VS Code", "D+", "editor",
+    extension="webfreak.code-d", requires=("vscode",),
+)
+
 # ---------------------------------------------------------------- github
 EXT_PR = Component(
     "ext-github-pr", "GitHub Pull Requests extension", "Review issues and pull requests inside VS Code", "PR", "github",
@@ -221,6 +237,11 @@ PACKS: tuple[Pack, ...] = (
         "Everything needed to write, build and debug C and C++ with GCC in VS Code.",
         (MSYS2, XCODE_CLT, HOMEBREW, GCC, GDB, CMAKE, MAKE, GIT, VSCODE, EXT_CPPTOOLS, EXT_CMAKE, EXT_CODELLDB),
         recommended=True,
+    ),
+    Pack(
+        "dlang", "D language",
+        "The D compiler, its build tool DUB and the VS Code extension. C and C++ do not need it.",
+        (DLANG, DUB, EXT_D),
     ),
     Pack(
         "quality", "Code quality",

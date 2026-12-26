@@ -1,4 +1,4 @@
-"""Scans a folder for the launcher's explorer: C, C++ and header files, and which ones can run.
+"""Scans a folder for the launcher's explorer: C, C++, D and header files, and which ones can run.
 
 Pure logic, no Qt, so it is easy to test. A source file "can run" when it defines
 main(): those are the files F5 can build into a program on their own.
@@ -12,9 +12,8 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .toolchain import C_EXTENSIONS, CPP_EXTENSIONS
-
-HEADER_EXTENSIONS = {".h", ".hpp", ".hh", ".hxx", ".h++", ".inl", ".ipp", ".tpp"}
+from . import dlang, languages
+from .languages import HEADER_EXTENSIONS
 
 # Folders nobody wants to browse: build output, tool caches, virtual environments.
 SKIPPED_DIRS = {"build", "dist", "node_modules", "__pycache__", "venv", "out", "bin", "obj"}
@@ -27,15 +26,8 @@ READ_BUDGET = 1.5         # seconds spent reading files per scan; the rest is ch
 
 
 def file_kind(path: str | Path) -> str:
-    """"c", "cpp", "header" or "other", from the extension."""
-    ext = Path(path).suffix.lower()
-    if ext in C_EXTENSIONS:
-        return "c"
-    if ext in CPP_EXTENSIONS:
-        return "cpp"
-    if ext in HEADER_EXTENSIONS:
-        return "header"
-    return "other"
+    """"c", "cpp", "d", "header" or "other", from the extension."""
+    return languages.detect(path) or ("header" if Path(path).suffix.lower() in HEADER_EXTENSIONS else "other")
 
 
 # Comments and string or character literals, removed before looking for main(),
@@ -53,7 +45,9 @@ _NOISE = re.compile(
 _MAIN = re.compile(r"(?<![\w.:>])(?:int|auto|void)\s+main\s*\([^;{]*\)\s*(?:->\s*int\s*)?\{")
 
 
-def has_main(text: str) -> bool:
+def has_main(text: str, language: str = "cpp") -> bool:
+    if language == "d":
+        return dlang.has_main(text)
     return _MAIN.search(_NOISE.sub(" ", text)) is not None
 
 
@@ -61,7 +55,7 @@ def has_main(text: str) -> bool:
 class Node:
     name: str
     path: Path
-    kind: str                      # "dir", "c", "cpp", "header" or "other"
+    kind: str                      # "dir", "c", "cpp", "d", "header" or "other"
     runnable: bool = False
     children: list["Node"] = field(default_factory=list)
 
@@ -81,7 +75,7 @@ class Scan:
     unchecked: int = 0             # sources not read for main() because of READ_BUDGET
 
     def counts(self) -> dict[str, int]:
-        out = {"c": 0, "cpp": 0, "header": 0, "other": 0, "runnable": 0}
+        out = {**dict.fromkeys(languages.LANGUAGES, 0), "header": 0, "other": 0, "runnable": 0}
         for f in self.root.files():
             out[f.kind] += 1
             out["runnable"] += f.runnable
@@ -92,7 +86,10 @@ class Scan:
 
     def summary(self) -> str:
         c = self.counts()
-        parts = [f"{c['c']} C", f"{c['cpp']} C++", f"{c['header']} header" + ("s" if c["header"] != 1 else "")]
+        # A language the folder does not use is not mentioned, unless it has none at all.
+        used = [k for k in languages.LANGUAGES if c[k]] or list(languages.LANGUAGES)
+        parts = [f"{c[k]} {languages.LABELS[k]}" for k in used]
+        parts.append(f"{c['header']} header" + ("s" if c["header"] != 1 else ""))
         text = ", ".join(parts) + f"  ·  {c['runnable']} can run"
         if self.truncated:
             text += f"  ·  first {MAX_FILES} files only"
@@ -127,7 +124,7 @@ class Scanner:
                 text = fh.read(MAX_READ).decode("utf-8", "replace")
         except OSError:
             return False
-        result = has_main(text)
+        result = has_main(text, languages.detect(path) or "cpp")
         self._cache[key] = (st.st_size, st.st_mtime_ns, result)
         return result
 
@@ -171,7 +168,7 @@ class Scanner:
                     return
                 count += 1
                 runnable = False
-                if kind in ("c", "cpp"):
+                if kind in languages.LANGUAGES:
                     found = self.runnable(Path(e.path), deadline)
                     if found is None:
                         result.unchecked += 1

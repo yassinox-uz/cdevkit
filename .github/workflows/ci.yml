@@ -61,7 +61,7 @@ jobs:
         env:
           HOMEBREW_NO_AUTO_UPDATE: 1
           HOMEBREW_NO_INSTALL_CLEANUP: 1
-        run: brew install gcc ninja    # CMake is already on the runner image
+        run: brew install gcc ninja ldc    # CMake is already on the runner image
 
       - name: Toolchain (Linux, apt)
         if: runner.os == 'Linux'
@@ -70,6 +70,18 @@ jobs:
           # gcc/g++/cmake for the tests; the lib* packages let PySide6 import headless.
           sudo apt-get install -y --no-install-recommends gcc g++ cmake ninja-build \
             libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3
+
+      # D is optional in the app: Ubuntu 22.04 stays without it, which tests that case too (its GDC 11
+      # is also too old for the D programs in tests/). So the three systems test the three compilers.
+      - name: D compiler (Linux, GDC)
+        if: matrix.os == 'ubuntu-latest'
+        run: sudo apt-get install -y --no-install-recommends gdc
+
+      - name: D compiler (Windows, DMD)
+        if: runner.os == 'Windows'
+        uses: dlang-community/setup-dlang@v2
+        with:
+          compiler: dmd-latest
 
       # ---- Checks -------------------------------------------------------------------
 
@@ -97,6 +109,7 @@ jobs:
           ./cdk doctor
           ./cdk run examples/c/01_hello.c -q | grep "Hello from C"
           ./cdk run examples/cpp/01_hello.cpp -q -s 17 -O2 | grep "Hello from C++"
+          if [ "${{ matrix.os }}" != "ubuntu-22.04" ]; then ./cdk run examples/d/01_hello.d -q | grep "Hello from D"; fi
           ./cdk install-cli --dry-run
 
       - name: cdk command line (Windows)
@@ -107,6 +120,7 @@ jobs:
           call cdk.cmd doctor || exit /b 1
           call cdk.cmd run examples\c\01_hello.c -q | findstr /c:"Hello from C" || exit /b 1
           call cdk.cmd run examples\cpp\01_hello.cpp -q -s 17 -O2 | findstr /c:"Hello from C++" || exit /b 1
+          call cdk.cmd run examples\d\01_hello.d -q | findstr /c:"Hello from D" || exit /b 1
           call cdk.cmd install-cli --dry-run || exit /b 1
 
       # Includes the GUI tests, drawn off screen: no display is needed.

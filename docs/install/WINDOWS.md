@@ -59,6 +59,15 @@ You should see `Hello from C++!`.
 
 ## 3. Optional packs
 
+### D language
+
+```powershell
+winget install --id Dlang.DMD -e --accept-package-agreements --accept-source-agreements
+code --install-extension webfreak.code-d
+```
+
+DUB comes with DMD. Open a new terminal, then check with `dmd --version`.
+
 **Code quality**
 
 ```powershell

@@ -125,10 +125,12 @@ def parse_diagnostics(lines: list[str], target: Path, cwd: Path | None = None) -
 
 # ----------------------------------------------------------------- assembly
 _FILE_DIRECTIVE = re.compile(r'^\s*\.file\s+(\d+)\s+"([^"]*)"(?:\s+"([^"]*)")?')
+_HASH_COMMENT = re.compile(r"#(?![-0-9:])")
 _LOC = re.compile(r"^\s*\.loc\s+(\d+)\s+(\d+)")
-_LOCAL_LABEL = re.compile(r"\.L\w+|\bL[A-Z]*\d+\b")
-_LABEL_LINE = re.compile(r'^"?([A-Za-z_.$][\w.$@]*)"?:\s*(?:#.*)?$')   # GCC 16 on Windows writes "name":
-_SECTION = re.compile(r"^\.(text|data|bss)\b|^\.section\s+([^\s,]+)")
+# GCC's (.L2, L2 on macOS), and LLVM's on macOS (LBB0_1, Ltmp3, Lfunc_begin0), which LDC writes.
+_LOCAL_LABEL = re.compile(r"\.L\w+|\bL(?:[A-Z]*\d+(?:_\d+)?|tmp\d+|func_\w+|loh\d+)\b")
+_LABEL_LINE = re.compile(r'^"?([A-Za-z_.$][\w.$@]*)"?:\s*(?:[#;].*)?$')   # GCC 16 on Windows writes "name":
+_SECTION = re.compile(r"^\.(text|data|bss)\b|^\.section\s+(\S+)")
 
 
 def clean_assembly(text: str, source: Path, max_lines: int = 4000) -> list[str]:
@@ -171,13 +173,15 @@ def clean_assembly(text: str, source: Path, max_lines: int = 4000) -> list[str]:
 
     in_code = True                                 # inside .text, not data or notes
     for ln in raw:
-        s = ln.split("#", 1)[0].rstrip() if not ln.lstrip().startswith("#") else ""
+        # "#1" and "#:lo12:x" are numbers on ARM, not comments.
+        s = _HASH_COMMENT.split(ln, maxsplit=1)[0].rstrip() if not ln.lstrip().startswith("#") else ""
         st = s.strip()
         if not st:
             continue
         sec = _SECTION.match(st)
         if sec:
-            in_code = sec.group(1) == "text" or (sec.group(2) or "").startswith(".text")
+            # ".section .text.main" on Linux and Windows, ".section __TEXT,__text" from LLVM on macOS.
+            in_code = sec.group(1) == "text" or (sec.group(2) or "").startswith((".text", "__TEXT,__text"))
             continue
         if not in_code:
             continue
@@ -261,7 +265,9 @@ def vectorisation_report(lines: list[str], source: Path, cwd: Path | None = None
         if not m or not _same_file(m.group("file"), source, cwd):
             continue
         n, msg = int(m.group("line")), m.group("msg")
-        code = src[n - 1].strip() if 0 < n <= len(src) else ""
+        if n == 0:                                 # GDC: a loop of its own, such as an array's set-up
+            continue
+        code = src[n - 1].strip() if n <= len(src) else ""
         if m.group("kind") == "optimized" and "vectorized" in msg:
             width = re.search(r"using (\d+ byte vectors)", msg)
             detail = width.group(1) if width else "vectorised"

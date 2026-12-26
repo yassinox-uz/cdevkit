@@ -1,4 +1,4 @@
-"""The mini card: a small window to keep beside VS Code, to build and run C and C++ files.
+"""The mini card: a small window to keep beside VS Code, to build and run C, C++ and D files.
 
 It is another view of the launcher, not a second runner. While the card is shown, the launcher
 lends it its own widgets (Run, the standard, the run mode, the input box, the output) and takes
@@ -167,12 +167,11 @@ class MiniCard(QWidget):
         self.window.stdin_box.setVisible(wanted and self.b_input.isChecked())
 
     def folder_sources(self) -> list[Path]:
-        """The C and C++ files next to the current one."""
+        """The C, C++ and D files next to the current one."""
         if not self.window.file:
             return []
-        kinds = (*toolchain.C_EXTENSIONS, *toolchain.CPP_EXTENSIONS)
         try:
-            found = [p for p in self.window.file.parent.iterdir() if p.suffix.lower() in kinds and p.is_file()]
+            found = [p for p in self.window.file.parent.iterdir() if toolchain.detect_language(p) and p.is_file()]
         except OSError:
             return []
         return sorted(found, key=lambda p: p.name.lower())[:MAX_LISTED]

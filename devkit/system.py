@@ -434,11 +434,14 @@ def extra_bin_dirs() -> list[Path]:
 
 
 def toolchain_env() -> dict:
-    """Environment with the toolchain folders first on PATH."""
+    """Environment with the toolchain folders first on PATH, except Homebrew's LLVM, which goes last:
+    GCC would otherwise link with LLVM's dsymutil instead of Apple's (and LDC brings LLVM with it)."""
     env = os.environ.copy()
-    extra = [str(d) for d in extra_bin_dirs() if d.is_dir()]
+    extra = [d for d in extra_bin_dirs() if d.is_dir()]
     if extra:
-        env["PATH"] = os.pathsep.join(extra + [env.get("PATH", "")])
+        llvm = [str(d) for d in extra if d.parent.name == "llvm"]
+        front = [str(d) for d in extra if d.parent.name != "llvm"]
+        env["PATH"] = os.pathsep.join(front + [env.get("PATH", "")] + llvm)
     return env
 
 

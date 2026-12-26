@@ -3,14 +3,16 @@ above the cursor shows `int printf(const char *format, ...)` with the parameter 
 typing in bold.
 
 Signatures come from two places: the functions defined or declared in the file itself
-(read with a regular expression, good enough for ordinary C and C++), and a table of the
-C and C++ library functions people call most. Pure Python, no Qt: tested in test_core.py.
+(read with a regular expression, good enough for ordinary C, C++ and D), and a table of the
+library functions people call most, one for C and C++ and one for D. Pure Python, no Qt: tested in test_core.py.
 """
 
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+
+from . import dlang
 
 
 @dataclass
@@ -69,16 +71,30 @@ _DEF = re.compile(
     re.M)
 
 
-def file_functions(text: str) -> list[Signature]:
-    """Functions defined or declared in a C or C++ file, in order, each name once (the
+# D: "int[] f(T)(T[] a, int n = 0) pure if (isNumeric!T) {". The list before the last one holds
+# the template's parameters, and arrays and associative arrays are part of the type.
+_DEF_D = re.compile(
+    r"^[ \t]*(?P<ret>(?:[\w!.\[\]*@]+(?:\([\w!. ]*\)[\[\]*]*)?[ \t*]+)+?)"
+    r"(?P<name>[A-Za-z_]\w*)\s*"
+    r"(?:\([^()]*\)\s*)?"
+    r"\((?P<params>[^()]*(?:\([^()]*\)[^()]*)*)\)"
+    r"[^;{}()=]*(?:if\s*\([^{};]*\)\s*)?(?:\{|;|=>)", re.M)
+_KEYWORDS_D = {"foreach", "foreach_reverse", "cast", "assert", "mixin", "version", "debug", "import", "with",
+               "synchronized", "typeof", "is", "in", "out", "alias", "module", "scope", "pragma", "enum"}
+
+
+def file_functions(text: str, language: str = "cpp") -> list[Signature]:
+    """Functions defined or declared in a C, C++ or D file, in order, each name once (the
     first: usually the prototype or the definition with parameter names)."""
-    clean = _strip_comments_and_strings(text)
+    is_d = language == "d"
+    clean = dlang.strip_noise(text) if is_d else _strip_comments_and_strings(text)
+    skipped = _KEYWORDS | _KEYWORDS_D if is_d else _KEYWORDS
     seen: dict[str, Signature] = {}
-    for m in _DEF.finditer(clean):
+    for m in (_DEF_D if is_d else _DEF).finditer(clean):
         name = m.group("name")
         short = name.split("::")[-1]
         ret = " ".join(m.group("ret").split())
-        if (not ret.rstrip("*& ") or short in _KEYWORDS or ret.split()[0] in _KEYWORDS
+        if (not ret.rstrip("*& ") or short in skipped or ret.split()[0] in skipped
                 or "<<" in ret or "=" in ret):
             continue
         params_text = " ".join(m.group("params").split())
@@ -92,7 +108,7 @@ def file_functions(text: str) -> list[Signature]:
 
 
 _TYPE_WORDS = {"int", "char", "double", "float", "long", "short", "unsigned", "signed", "bool", "void", "size_t",
-               "auto", "string", "FILE"}
+               "auto", "string", "FILE", "uint", "ulong", "ubyte", "byte", "ushort", "real", "dchar", "wchar"}
 
 
 def _looks_like_parameter(p: str) -> bool:
@@ -152,7 +168,8 @@ def call_at(text_before: str) -> tuple[str, int] | None:
             depth -= 1
         elif c == "(":
             if depth == 0:
-                m = re.search(r"([A-Za-z_][\w:]*)\s*(?:<[^<>()]*>)?\s*$", code[:i])
+                # f(, max<int>( in C++, to!int( and map!(a => a)( in D
+                m = re.search(r"([A-Za-z_][\w:]*)(?:!(?:\w+|\([^()]*\))|\s*<[^<>()]*>)?\s*$", code[:i])
                 if not m:
                     return None
                 name = m.group(1)
@@ -168,11 +185,11 @@ def call_at(text_before: str) -> tuple[str, int] | None:
     return None
 
 
-def signatures_for(name: str, file_sigs: list[Signature]) -> list[Signature]:
+def signatures_for(name: str, file_sigs: list[Signature], language: str = "cpp") -> list[Signature]:
     """The file's own function first (it may shadow a library name), then the library's."""
     short = name.split("::")[-1]
     own = [s for s in file_sigs if s.name.split("::")[-1] == short]
-    return own + LIBRARY.get(short, [])
+    return own + (LIBRARY_D if language == "d" else LIBRARY).get(short, [])
 
 
 def best_overload(sigs: list[Signature], index: int) -> int:
@@ -281,3 +298,68 @@ _LIBRARY_SPECS = [
 for _spec, _doc in _LIBRARY_SPECS:
     _sig = _lib(_spec, _doc)
     LIBRARY.setdefault(_sig.name.split("::")[-1], []).append(_sig)
+
+LIBRARY_D: dict[str, list[Signature]] = {}
+_LIBRARY_D_SPECS = [
+    # ---- std.stdio
+    ("void writeln(Args args...)", "Print the values one after the other, then a new line."),
+    ("void write(Args args...)", "Print the values, without a new line."),
+    ("void writefln(string format, Args args...)", "Print with a format: %s any value, %d int, %.2f, %(%s %) an array."),
+    ("void writef(string format, Args args...)", "writefln without the new line."),
+    ("uint readf(string format, T* values...)", "Read values: readf(\" %d %d\", &a, &b). A space in the format skips blanks."),
+    ("string readln()", "Read a line (keeps the \\n). Empty at the end of the input."),
+    ("File File(string name, string mode)", "Open a file: mode \"r\" (default), \"w\", \"a\", \"rb\". Throws if it cannot."),
+    # ---- std.conv, std.string, std.format
+    ("T to(value)", "Convert: to!int(\"42\"), to!string(3.5). Throws a ConvException if the text does not fit."),
+    ("string format(string format, Args args...)", "writef's result as a string."),
+    ("string strip(string text)", "Without the blanks at both ends."),
+    ("string[] split(string text, string separator)", "The parts between separators (blanks if left out)."),
+    ("string join(string[] parts, string separator)", "One string from many."),
+    ("string replace(string text, string from, string to)", "Every occurrence replaced."),
+    ("ptrdiff_t indexOf(string text, char c)", "Where c (or a string) first appears, or -1."),
+    ("string toUpper(string text)", "In capitals (toLower for the opposite)."),
+    # ---- std.algorithm, std.range, std.array
+    ("SortedRange sort(T[] values)", "Sort in place; sort!((a, b) => a > b) for another order."),
+    ("Range map(Range values)", "map!(x => x * 2): each value transformed, computed when it is read. .array to store it."),
+    ("Range filter(Range values)", "filter!(x => x > 0): the values that pass the test. .array to store them."),
+    ("T reduce(T seed, Range values)", "reduce!((a, b) => a + b): combine the values from left to right."),
+    ("T fold(Range values, T seed)", "fold!((a, b) => a + b): combine the values from left to right."),
+    ("T sum(Range values)", "The total; sum(values, 0L) for a long total."),
+    ("T max(T a, T b, ...)", "The largest argument. For an array: maxElement."),
+    ("T min(T a, T b, ...)", "The smallest argument. For an array: minElement."),
+    ("T maxElement(Range values)", "The largest value of a range."),
+    ("T minElement(Range values)", "The smallest value of a range."),
+    ("bool canFind(Range values, T value)", "Is value in the range?"),
+    ("Range find(Range values, T value)", "The range from the first value on; empty if it is not there."),
+    ("ptrdiff_t countUntil(Range values, T value)", "Index of the first value, or -1."),
+    ("size_t count(Range values, T value)", "How many elements equal value."),
+    ("bool startsWith(Range values, Range prefix)", "Does it begin with prefix? (endsWith for the end)"),
+    ("Range uniq(Range values)", "Without consecutive duplicates: sort first."),
+    ("bool any(Range values)", "any!(x => x > 0): does one value pass the test?"),
+    ("bool all(Range values)", "all!(x => x > 0): do all the values pass the test?"),
+    ("void swap(T a, T b)", "Exchange a and b."),
+    ("void reverse(T[] values)", "Reverse in place (retro reads backwards without changing it)."),
+    ("bool nextPermutation(T[] values)", "Next arrangement in order; false after the last one."),
+    ("Range iota(T begin, T end, T step)", "begin, begin + step... before end. iota(n) counts from 0."),
+    ("Range zip(Range a, Range b)", "Pairs (a[0], b[0]), (a[1], b[1])..."),
+    ("Range enumerate(Range values)", "Each value with its index."),
+    ("Range take(Range values, size_t count)", "The first count values."),
+    ("Range drop(Range values, size_t count)", "Without the first count values."),
+    ("Range chunks(Range values, size_t size)", "Slices of size values."),
+    ("T[] array(Range values)", "Store a range in a new array."),
+    ("Appender appender()", "appender!string: builds an array piece by piece, fast (put, then [])."),
+    # ---- arrays, exceptions, numbers
+    ("void reserve(size_t capacity)", "Make room for capacity elements at once."),
+    ("bool remove(Key key)", "Take key out of an associative array."),
+    ("V get(Key key, V fallback)", "The value of key, or fallback if it is not there."),
+    ("T enforce(T value, string message)", "Throw an Exception with message if value is false."),
+    ("Tuple tuple(Args args...)", "Several values in one: t[0], t[1]."),
+    ("T gcd(T a, T b)", "Greatest common divisor (std.numeric)."),
+    ("T abs(T x)", "Absolute value (std.math)."),
+    ("double sqrt(double x)", "Square root (std.math)."),
+    ("T pow(T base, U exponent)", "base to the power exponent; base ^^ exponent does the same."),
+    ("T uniform(T low, T high)", "A random number, low included and high excluded (std.random)."),
+]
+for _spec, _doc in _LIBRARY_D_SPECS:
+    _sig = _lib(_spec, _doc)
+    LIBRARY_D.setdefault(_sig.name, []).append(_sig)
