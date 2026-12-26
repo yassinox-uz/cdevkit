@@ -16,7 +16,7 @@ import sys
 from pathlib import Path
 from typing import Callable
 
-from . import fuzzy, project, system, toolchain
+from . import fuzzy, languages, project, system, toolchain
 
 STATE = system.APP_DIR / "cli.json"     # {"last": {folder: file}}: separate from the launcher's settings
 SHOWN = 20                              # files listed at most in the picker
@@ -27,11 +27,11 @@ class PickError(Exception):
 
 
 def runnable_files(root: Path) -> list[Path]:
-    """Every C or C++ file under `root` that defines main(), with the explorer's rules
+    """Every C, C++ or D file under `root` that defines main(), with the explorer's rules
     (build/, dist/, hidden folders skipped). Sorted by path."""
     scanner = project.Scanner()
     scan = scanner.scan(root)
-    out = [f.path for f in scan.root.files() if f.kind in ("c", "cpp")
+    out = [f.path for f in scan.root.files() if f.kind in languages.LANGUAGES
            and (f.runnable or scanner.runnable(f.path))]       # the second read has no time budget
     return sorted(out, key=lambda p: str(p).lower())
 
@@ -82,7 +82,7 @@ def resolve(query: str | None, root: Path, *, interactive: bool | None = None,
             direct = root / direct
         if direct.is_file():
             if toolchain.detect_language(direct) is None:
-                raise PickError(f"{query} is not a C or C++ source file (.c, .cpp, .cc, .cxx).")
+                raise PickError(f"{query} is not a {languages.names()} source file ({languages.extension_list()}).")
             return direct.resolve()
         if direct.is_dir():
             return resolve(None, direct, interactive=interactive, ask=ask, out=out, use_last=use_last)
@@ -95,7 +95,7 @@ def resolve(query: str | None, root: Path, *, interactive: bool | None = None,
         if len(files) == 1:
             return files[0]
         if not files:
-            raise PickError(f"No C or C++ file with a main() in {root}.\n"
+            raise PickError(f"No {languages.names()} file with a main() in {root}.\n"
                             f"Create one with:  cdk new main.cpp")
         return choose(files, root, "Several files can run here.", interactive, ask, out)
 

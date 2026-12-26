@@ -2,7 +2,35 @@
 
 All notable changes to C/C++ DevKit. Versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.9.0] - 2026-12-26
+
+D joins C and C++: the same launcher, mini card, `cdk` and setup app, with 96 test programs in the three
+languages. New features, nothing removed, so a minor version.
+
+### Added
+- **D, next to C and C++.** `.d` files build, run, test, benchmark and show their assembly in the launcher, the
+  mini card and `cdk`, with GDC, LDC or DMD, whichever is installed.
+  - The modules a file imports are found near it, compiled with it, and rebuilt when they change.
+  - DMD's and LDC's messages are shown in GCC's form, so errors are underlined and open with a double-click.
+    Hints explain the common ones, and the exceptions a program stops with.
+  - The editor knows D: colours (with nested `/+ +/` comments and raw strings), autocomplete, parameter hints.
+  - USACO file input and output (`File("x.in")`) is recognised, as in C and C++.
+  - What a D compiler cannot do is greyed out or refused, with the reason. See *What differs for D* in the README.
+- **D language pack** in the setup app: the compiler (DMD on Windows, LDC on macOS, GDC on Linux), DUB and the
+  code-d extension. **New project** makes a DUB project; **Verify** tests D when it is installed.
+- **Templates**: hello, competitive programming, USACO, struct, tests and an empty file in D; tests with `assert` in C.
+- **7 examples in D**, and **96 test programs** in C, C++ and D in `tests/programs`: 20 problems solved in each
+  language, and 12 programs per language that check its features.
+
+### Changed
+- The languages are described in one place (`devkit/languages.py`): the launcher, the card, `cdk` and the setup
+  app read the same names, extensions and standards.
+- The launcher and `cdk` compile and read assembly with the same code (`devkit/buildplan.py`).
+- The compiler shown at the top of the launcher is the one of the chosen language.
+- The explorer's summary names only the languages a folder uses.
+
+### Fixed
+- A new file named `x.d` with a C++ template, or the opposite, gets the extension of its language.
 
 ## [1.8.0] - 2026-12-20
 

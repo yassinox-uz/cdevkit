@@ -65,6 +65,20 @@ You should see `Hello from C++!`. Nothing to add to PATH: packages are installed
 
 ## 3. Optional packs
 
+### D language
+
+```bash
+# apt
+sudo apt install gdc dub
+# dnf
+sudo dnf install gcc-gdc dub
+# pacman
+sudo pacman -Syu --needed gcc-d dub
+code --install-extension webfreak.code-d
+```
+
+Check with `gdc --version`. GDC 12 or later is needed for the D templates and examples (Ubuntu 22.04 has 11).
+
 **Code quality** (clang-format, clang-tidy, clangd, Cppcheck, Catch2, GoogleTest)
 
 ```bash

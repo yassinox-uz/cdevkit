@@ -12,7 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from devkit import codetools, hints, project, project_template, signatures, templates, toolchain  # noqa: E402
+from devkit import codetools, hints, project, project_template, signatures, system, templates, toolchain  # noqa: E402
 from devkit.packs import ALL_COMPONENTS, PACKS, install_order  # noqa: E402
 from devkit.vscode_settings import merge_settings, toolchain_settings  # noqa: E402
 
@@ -312,7 +312,8 @@ class ExampleTests(unittest.TestCase):
             o = toolchain.BuildOptions(language="cpp", standard="c++17", optimisation="-O2")
             cmd = toolchain.build_command(toolchain.find_compiler("cpp"), [EXAMPLES / "cpp/07_image_shapes.cpp"], out, o)
             subprocess.run(cmd, check=True)
-            subprocess.run([out], cwd=tmp, check=True, capture_output=True)
+            # The toolchain's own folder first on PATH, as the launcher does: another MinGW's libstdc++ crashes it.
+            subprocess.run([out], cwd=tmp, check=True, capture_output=True, env=system.toolchain_env())
             data = (Path(tmp) / "shapes.bmp").read_bytes()
             self.assertEqual(data[:2], b"BM")
             self.assertEqual(int.from_bytes(data[2:6], "little"), len(data))
@@ -460,7 +461,7 @@ class ProjectTests(unittest.TestCase):
             self.assertFalse(names["maths.h"].runnable)
             # Folders first, alphabetical; build/, hidden and empty folders are left out.
             self.assertEqual([c.name for c in scan.root.children], ["include", "src", "main.c"])
-            self.assertEqual(scan.counts(), {"c": 2, "cpp": 1, "header": 1, "other": 0, "runnable": 2})
+            self.assertEqual(scan.counts(), {"c": 2, "cpp": 1, "d": 0, "header": 1, "other": 0, "runnable": 2})
             self.assertEqual(scan.first_runnable(), (root / "include").resolve().parent / "src" / "app.cpp")
             self.assertIn("2 can run", scan.summary())
             with_all = project.Scanner().scan(root, all_files=True)
@@ -551,6 +552,8 @@ class NewFileTemplateTests(unittest.TestCase):
     def test_every_template_compiles_without_warnings(self):
         with tempfile.TemporaryDirectory() as tmp:
             for t in templates.TEMPLATES:
+                if t.lang == "d":
+                    continue                       # in test_dlang.py
                 src = templates.create(Path(tmp), t.key, t.key)[0]
                 cc = toolchain.find_compiler(t.lang)
                 std = "-std=c17" if t.lang == "c" else "-std=c++17"
@@ -775,13 +778,13 @@ class JudgeTests(unittest.TestCase):
         self.assertIn("halt_on_error=1", env["ASAN_OPTIONS"])
 
     def test_sanitizer_hints(self):
-        found = hints.sanitizer_hints(["==9==ERROR: AddressSanitizer: heap-use-after-free on address 0x6",
+        found = hints.runtime_hints(["==9==ERROR: AddressSanitizer: heap-use-after-free on address 0x6",
                                        "x.c:4:9: runtime error: signed integer overflow: 2147483647 + 1",
                                        "SUMMARY: AddressSanitizer: heap-use-after-free x.c:4"])
         self.assertEqual(len(found), 2)
         self.assertIn("after delete", found[0])
         self.assertIn("long long", found[1])
-        self.assertEqual(hints.sanitizer_hints(["all good"]), [])
+        self.assertEqual(hints.runtime_hints(["all good"]), [])
 
     def test_compare_table(self):
         rows = toolchain.compare_table([("-O0", [0.4, 0.5, 0.6], 20_000), ("-O2", [0.1, 0.1], 18_000),

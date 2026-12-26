@@ -26,7 +26,7 @@ This guide covers everything the two apps do, for version **1.5.2**. For install
 | App | Start it with | What it is for |
 |---|---|---|
 | **Setup** | `setup.bat` (Windows), `setup.command` (macOS), `./setup.sh` (Linux) | Installs GCC, GDB, CMake, Git, VS Code and its extensions, sets up PATH, checks that everything works. Run it once. |
-| **Launcher** | `launcher.bat`, `launcher.command`, `./launcher.sh`, or the **Open code launcher** button of the setup app | Writes, builds, runs and tests C and C++ programs. This is the app you use every day. |
+| **Launcher** | `launcher.bat`, `launcher.command`, `./launcher.sh`, or the **Open code launcher** button of the setup app | Writes, builds, runs and tests C, C++ and D programs. This is the app you use every day. |
 
 Both share the same look and the same appearance settings.
 
@@ -39,8 +39,8 @@ From left to right:
 - **Explorer** (only when a folder is open): the folder's files, with a green dot on the ones that define `main()`.
 - **Options**: what to compile and how, grouped like System Settings on a Mac.
 - **Editor** (top right): the current file, with colours, line numbers and error underlines.
-- **Command**: the exact GCC command F5 will run.
-- **Output**: what GCC and your program print.
+- **Command**: the exact compiler command F5 will run.
+- **Output**: what the compiler and your program print.
 
 The **toolbar** holds, in the middle, the **activity view**: the current file, what is happening
 (*Compiling...*, *Finished in 2 ms*, *All 3 tests passed*) and a thin progress bar. On the right: appearance (◐),
@@ -58,7 +58,7 @@ right corner of the screen, with the file, **Build**, **Run**, **Stop**, the sta
 
 | To | Do |
 |---|---|
-| Choose the file | The menu with the file's name (it lists the folder's C and C++ files and the recent ones), `Ctrl+O`, or drop a file on the card |
+| Choose the file | The menu with the file's name (it lists the folder's C, C++ and D files and the recent ones), `Ctrl+O`, or drop a file on the card |
 | Run on each save in VS Code | Turn on **Run again on every save** |
 | Let other windows cover it | Click the pin |
 | Go back to the full window | The arrows button, or `Ctrl+Shift+M` |
@@ -74,7 +74,7 @@ expected output are set in the full window and apply to the card too.
 | Open one file | **Open** in *File*, or `Ctrl+O` |
 | Open a project folder | **Folder...**, or `Ctrl+Shift+O`. The explorer appears on the left. |
 | Reopen a recent file | **Recent** |
-| Create a file | **New** or `Ctrl+N`, then pick a template (C or C++ program, competitive programming with `.in` / `.out` samples, a class, tests with `assert`...) |
+| Create a file | **New** or `Ctrl+N`, then pick a template (C, C++ or D program, competitive programming with `.in` / `.out` samples, a class, tests with `assert`...) |
 | Find any file or action | `Ctrl+K` (also `Ctrl+P`): type a few letters of a file name, a run mode, a standard, an option |
 | Edit in VS Code | **VS Code** in *File* or in the editor's title bar (opens at the cursor's line) |
 
@@ -95,7 +95,7 @@ The editor is meant for quick changes: fix a line, press F5. VS Code stays one c
   themselves and are typed over; `Tab` / `Shift+Tab` indent a selection by 4 spaces; `Ctrl+/` comments or
   uncomments lines.
 - **Suggestions (autocomplete).** After three letters of a name, a list offers the names of your file first,
-  then C or C++ keywords and common library names (`push_back`, `printf`, `unordered_map`...). `Tab` or `Enter`
+  then the language's keywords and common library names (`push_back`, `printf`, `unordered_map`...). `Tab` or `Enter`
   accepts, `Esc` closes, the arrows move. `Ctrl+Space` asks for the list at any time. Nothing is suggested inside
   a `//` comment or a string. Turn it off with **Suggest names while typing** (*Editor* group).
 - **Parameter hints.** Type the `(` of a call and a card appears just above the cursor (below it on the first
@@ -126,7 +126,7 @@ The editor is meant for quick changes: fix a line, press F5. VS Code stays one c
 - **Go to line.** `Ctrl+G`.
 - **Status line.** Under the text: line and column, how many characters are selected, the language, the line
   endings (LF or CRLF, kept when saving), indentation and encoding.
-- **Errors in the text.** After a build, lines GCC complained about get a red (error) or orange (warning) wavy
+- **Errors in the text.** After a build, lines the compiler complained about get a red (error) or orange (warning) wavy
   underline and a dot in the margin; hover for the message. Editing the text removes them until the next build.
 
 Files over 3 MB open in VS Code instead.
@@ -141,8 +141,8 @@ command (full paths) on the clipboard, ready to paste in a terminal. Hover over 
 
 | Row | Flag | Meaning |
 |---|---|---|
-| **Language** | | C or C++. Chosen for you from the file's extension. |
-| **Standard** | `-std=...` | C89 to C23, C++98 to C++26. Standards your GCC is too old for are hidden. |
+| **Language** | | C, C++ or D. Chosen for you from the file's extension. |
+| **Standard** | `-std=...` | C89 to C23, C++98 to C++26. Standards your GCC is too old for are hidden. D has one, `d2`: its compiler's version decides. |
 | **Optimisation** | `-O0` ... `-O3` | `-O0` (no optimisation, best for debugging), `-Og` (light, debug-friendly), `-O2` (fast), `-O3` (fastest, sometimes bigger). |
 | **Warnings** | `-Wall -Wextra -Wpedantic` | Catches many bugs before they run. Keep it on. |
 | **Debug information** | `-g` | Lets the debugger and the sanitizers show line numbers. |
@@ -169,10 +169,10 @@ Folded away under **More options** (click the caption to open it; the launcher r
 |---|---|---|
 | **Treat warnings as errors** | `-Werror` | Forces a clean build. |
 | **GNU extensions** | `-std=gnu17` instead of `-std=c17` | GCC's own additions to the language. |
-| **Compile every file in the folder** | | All `.c` (or all `.cpp`) files of the folder are compiled together: for programs split into several files. |
+| **Compile every file in the folder** | | All `.c` (or `.cpp`, or `.d`) files of the folder are compiled together: for programs split into several files. The modules a D file imports are always compiled with it. |
 | **Static link** | `-static` | The executable runs on another computer without GCC (Windows and Linux). |
 | **Explain errors in plain English** | | Adds `hint:` lines under errors and crashes. |
-| **Extra flags** | | Anything else for GCC: `-DDEBUG`, `-lm`, `-march=native`... |
+| **Extra flags** | | Anything else for GCC: `-DDEBUG`, `-lm`, `-march=native`... D has its own, written as DMD writes them with any compiler: `-version=LOCAL`, `-unittest` |
 | **Suggest names while typing** | | The autocomplete list of [section 4](#4-the-editor). |
 | **Parameter hints** | | The card above the cursor while you type a call ([section 4](#4-the-editor)). |
 
@@ -257,7 +257,7 @@ Each test gets one of four verdicts:
 The summary says `✓ All 3 tests passed` or `error: 2 of 5 tests passed`, the slowest time, and **Stop** ends a
 long run between two tests.
 
-The **New file** templates *Competitive programming* (C or C++) and *USACO, file input/output* (C or C++)
+The **New file** templates *Competitive programming* and *USACO, file input/output* (each in C, C++ and D)
 create `<name>.in` and `<name>.out` for you. `examples/cpp/08_max_subarray.cpp` comes with three samples to
 try, and `examples/c/07_test_cases.c` with two.
 
@@ -349,7 +349,7 @@ behaviour**, and *Debug in a terminal* to find the line.
 
 ## 10. Reading errors
 
-Under GCC's own messages, a `hint:` line says what each problem means and the usual fix (about 40 common messages:
+Under the compiler's own messages, a `hint:` line says what each problem means and the usual fix (about 40 common messages:
 missing `;`, `cout` without `std::`, a header not found, `undefined reference`, curly quotes pasted from the
 web...). A crash gets its likely cause (segmentation fault, stack overflow, division by zero, abort). Sanitizer
 reports and time-outs get their own hints. Double-click any `file:line` in the output to go there. Turn hints off
@@ -412,6 +412,9 @@ On a Mac, `Ctrl` is `Cmd`.
 |---|---|
 | F5 does nothing | Something is still running (look at the activity view). Wait, or press Stop. |
 | The pill says *GCC not found* | Install the **Classic pack** in the setup app, then restart the launcher. |
+| The pill says *D compiler not found* | Install the **D language** pack, then restart the launcher. C and C++ work without it. |
+| D: *module has non-identifier characters in filename* | The name of the file (`01_hello.d`) cannot be a module name: put `module hello;` on its first line. |
+| D: errors in correct code on Ubuntu 22.04 | Its GDC 11 speaks the D of 2018. Install GDC 12 or later, LDC or DMD. |
 | No *peak memory* on Linux or macOS | The helper could not be built: check that GCC works (*Verify* in the setup app). |
 | *Memory checks* is greyed out | You are on Windows: MinGW has no sanitizers. Use *Stop on undefined behaviour*. |
 | Memory checks: `cannot find -lasan` | Your GCC lacks the sanitizer libraries. Linux: install `libasan` (Fedora: `libasan libubsan`). |
@@ -446,7 +449,7 @@ are needed. The first `cdk` sets up Python like the start files do, if the apps 
 
 ### Tab completion
 
-`cdk completion SHELL` prints a script that makes Tab complete the commands and your C and C++ files
+`cdk completion SHELL` prints a script that makes Tab complete the commands and your C, C++ and D files
 (folders too; other files are left out). It writes nothing itself: add one line to your shell's start-up
 file, then open a new terminal.
 
@@ -481,7 +484,7 @@ your program: `cdk run sol -- 5 7`.
 |---|---|---|
 | `run [file]` | `r` | build if something changed, then run in this terminal; the keyboard is the program's input |
 | `build [file]` | `b` | compile now, into `build/` |
-| `cmd [file]` | | print the GCC command without building (`--for exe`, `debug`, `asm`, `vec`: another build's command) |
+| `cmd [file]` | | print the compiler command without building (`--for exe`, `debug`, `asm`, `vec`: another build's command) |
 | `test [file]` | `t` | every sample (`name.in` / `name.out`, `tests/1.in`...), each with a judge's verdict |
 | `watch [file]` | `w` | rebuild and run on every save (`-T`: test instead); a new save stops the old run |
 | `bench [file]` | | time several runs (`-n`), output hidden |
@@ -492,7 +495,7 @@ your program: `cdk run sol -- 5 7`.
 | `exe [file]` | | a standalone executable in `dist/` |
 | `new NAME` | `n` | a file from a template (`--list` shows them, `-t cpp_contest` picks one) |
 | `list [folder]` | `ls` | the files with a `main()` |
-| `doctor` | | GCC, debugger, CMake, memory checks, whether `cdk` is on PATH |
+| `doctor` | | GCC, the D compiler, debugger, CMake, memory checks, whether `cdk` is on PATH |
 | `completion SHELL` | | a Tab completion script for `bash`, `zsh` or `powershell` (see [Tab completion](#tab-completion)) |
 
 ### Options
@@ -505,13 +508,13 @@ The defaults are the launcher's settings (`~/.cdevkit/launcher.json`); options o
 | `-O2` (also `-O0`, `-Og`, `-O3`) | optimisation |
 | `--san` / `--no-san` | memory checks (Linux and macOS) |
 | `--whole` | compile every source file of the folder |
-| `--flags "-DLOCAL"` | extra GCC flags |
+| `--flags "-DLOCAL"` | extra compiler flags |
 | `--rebuild` | build even if nothing changed |
 | `-i FILE` | send FILE to the program's input, or write it to the file a USACO program reads (`run`, `watch`, `bench`, `compare`) |
 | `-p`, `--paste` | the clipboard as the input: copy the sample from the problem's page, then `cdk -p` (Linux needs `wl-paste`, `xclip` or `xsel`) |
 | `-t SEC` | time limit (`run`, `watch`, `test`; tests default to 10 s) |
 | `-q` | `run` only: just the program's output and errors |
-| `-v` | show the GCC command |
+| `-v` | show the compiler command |
 
 ### Output and exit codes
 

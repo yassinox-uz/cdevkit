@@ -11,12 +11,14 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import dlang, languages
+
 
 @dataclass(frozen=True)
 class Template:
     key: str
     title: str
-    lang: str            # "c" or "cpp"
+    lang: str            # "c", "cpp" or "d"
     description: str
     body: str
     extra: dict = field(default_factory=dict)    # other files to write next to it: suffix -> text
@@ -51,6 +53,17 @@ int main(void) {
     }
     printf("%d + %d = %d\\n", a, b, a + b);
     return 0;
+}
+"""),
+    Template("d_hello", "D program", "d", "main() with std.stdio, reads a name and greets it.",
+             """import std.array : empty;
+import std.stdio;
+import std.string : strip;
+
+void main() {
+    write("What is your name? ");
+    string name = readln().strip();
+    writeln("Hello, ", name.empty ? "world" : name, "!");
 }
 """),
     Template("cpp_contest", "Competitive programming (C++)", "cpp",
@@ -102,6 +115,29 @@ int main(void) {
     if (scanf("%d", &t) != 1) return 0;
     while (t--) solve();
     return 0;
+}
+""", {".in": SAMPLE_IN, ".out": SAMPLE_OUT}),
+    Template("d_contest", "Competitive programming (D)", "d",
+             "readf and several test cases. Comes with a .in file and a .out answer for Check mode.",
+             """import std.stdio;
+
+// Read t test cases; for each, n numbers, and print their sum.
+void solve() {
+    int n;
+    readf(" %d", &n);
+    long total = 0;
+    foreach (i; 0 .. n) {
+        long x;
+        readf(" %d", &x);
+        total += x;
+    }
+    writeln(total);
+}
+
+void main() {
+    int t = 1;
+    readf(" %d", &t);
+    while (t-- > 0) solve();
 }
 """, {".in": SAMPLE_IN, ".out": SAMPLE_OUT}),
     Template("cpp_usaco", "USACO, file input/output (C++)", "cpp",
@@ -178,6 +214,29 @@ int main(void) {
     return 0;
 }
 """, {".in": SAMPLE_IN, ".out": SAMPLE_OUT}),
+    Template("d_usaco", "USACO, file input/output (D)", "d",
+             "Reads <name>.in and writes <name>.out. F5 writes the Input box to <name>.in and shows <name>.out.",
+             """import std.stdio;
+
+// USACO style: input from {{name}}.in, answer to {{name}}.out.
+void main() {
+    auto input = File("{{name}}.in", "r");
+    auto output = File("{{name}}.out", "w");
+    int t = 1;
+    input.readf(" %d", &t);
+    while (t-- > 0) {
+        int n;
+        input.readf(" %d", &n);
+        long total = 0;
+        foreach (i; 0 .. n) {
+            long x;
+            input.readf(" %d", &x);
+            total += x;
+        }
+        output.writeln(total);
+    }
+}
+""", {".in": SAMPLE_IN, ".out": SAMPLE_OUT}),
     Template("cpp_class", "C++ class", "cpp", "A small class with a constructor, const methods and an operator<<.",
              """#include <cmath>
 #include <iostream>
@@ -205,6 +264,30 @@ int main() {
     return 0;
 }
 """),
+    Template("d_struct", "D struct", "d", "A small struct with methods, an operator and its own text form.",
+             """import std.format : format;
+import std.math : hypot;
+import std.stdio;
+
+struct Vector2 {
+    double x;
+    double y;
+
+    double length() const { return hypot(x, y); }
+
+    Vector2 opBinary(string op : "+")(Vector2 other) const {
+        return Vector2(x + other.x, y + other.y);
+    }
+
+    string toString() const { return format("(%s, %s)", x, y); }
+}
+
+void main() {
+    auto a = Vector2(3, 4), b = Vector2(1, -2);
+    writeln(a, " + ", b, " = ", a + b);
+    writeln("|a| = ", a.length);
+}
+"""),
     Template("cpp_tests", "C++ with tests (assert)", "cpp", "A function and the checks that prove it works.",
              """#include <cassert>
 #include <iostream>
@@ -224,6 +307,46 @@ int main() {
     assert(largest({-3, -1, -2}) == -1);
     std::cout << "All tests passed.\\n";
     return 0;
+}
+"""),
+    Template("c_tests", "C with tests (assert)", "c", "A function and the checks that prove it works.",
+             """#include <assert.h>
+#include <stdio.h>
+
+/* Returns the largest of the n values of a (n must be at least 1). */
+static int largest(const int a[], int n) {
+    int best = a[0];
+    for (int i = 1; i < n; i++)
+        if (a[i] > best) best = a[i];
+    return best;
+}
+
+int main(void) {
+    int digits[] = {3, 1, 4, 1, 5}, one[] = {-7}, negative[] = {-3, -1, -2};
+    assert(largest(digits, 5) == 5);
+    assert(largest(one, 1) == -7);
+    assert(largest(negative, 3) == -1);
+    printf("All tests passed.\\n");
+    return 0;
+}
+"""),
+    Template("d_tests", "D with tests (assert)", "d", "A function and the checks that prove it works.",
+             """import std.stdio;
+
+/// Returns the largest of the values.
+int largest(const int[] values) {
+    assert(values.length > 0, "largest() needs at least one value");
+    int best = values[0];
+    foreach (x; values)
+        if (x > best) best = x;
+    return best;
+}
+
+void main() {
+    assert(largest([3, 1, 4, 1, 5]) == 5);
+    assert(largest([-7]) == -7);
+    assert(largest([-3, -1, -2]) == -1);
+    writeln("All tests passed.");
 }
 """),
     Template("c_array", "C arrays and functions", "c", "Fills an array, passes it to functions, prints min, max and mean.",
@@ -250,21 +373,23 @@ int main(void) {
 """),
     Template("empty_cpp", "Empty C++ file", "cpp", "Just main().", "int main() {\n    \n    return 0;\n}\n"),
     Template("empty_c", "Empty C file", "c", "Just main().", "int main(void) {\n    \n    return 0;\n}\n"),
+    Template("empty_d", "Empty D file", "d", "Just main().", "void main() {\n    \n}\n"),
 ]
 BY_KEY = {t.key: t for t in TEMPLATES}
-EXT = {"c": ".c", "cpp": ".cpp"}
 
 
 def clean_name(name: str, lang: str) -> str:
-    """'My file' -> 'My_file.cpp'; keeps a given .c/.cpp/.cc extension."""
+    """'My file' -> 'My_file.cpp'; keeps a given .c/.cpp/.cc/.d extension, unless it would put
+    D code in a C or C++ file, or the opposite."""
     name = name.strip()
     stem, dot, ext = name.rpartition(".")
-    if dot and ext.lower() in ("c", "cpp", "cc", "cxx"):
+    given = languages.detect(f"x.{ext}") if dot else None
+    if given:
         name = stem
-    else:
+    if not given or (given == "d") != (lang == "d"):
         ext = ""
     name = re.sub(r"[^\w\-]+", "_", name).strip("_") or "main"
-    return name + ("." + ext.lower() if ext else EXT[lang])
+    return name + ("." + ext.lower() if ext else languages.LANGUAGES[lang].extension)
 
 
 def create(folder: Path, name: str, key: str, overwrite: bool = False) -> list[Path]:
@@ -274,6 +399,8 @@ def create(folder: Path, name: str, key: str, overwrite: bool = False) -> list[P
     folder.mkdir(parents=True, exist_ok=True)
     src = folder / clean_name(name, t.lang)
     body = t.body.replace("{{name}}", src.stem)        # the USACO templates open <name>.in
+    if t.lang == "d":
+        body = dlang.module_line(src.stem) + body      # 2-sum.d needs a module name of its own
     files = [(src, body)] + [(src.with_suffix(suf), text) for suf, text in t.extra.items()]
     if not overwrite:
         for path, _ in files:

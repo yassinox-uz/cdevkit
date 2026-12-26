@@ -1,4 +1,4 @@
-"""C/C++ DevKit Launcher: pick a .c or .cpp file, choose the standard, build and run with GCC.
+"""C/C++ DevKit Launcher: pick a C, C++ or D file, choose the options, build and run it.
 
 Run with launcher.bat (Windows), launcher.command (macOS), ./launcher.sh (Linux), or:
     python launcher_app.py [file or folder]
@@ -27,29 +27,27 @@ from PySide6.QtWidgets import (
     QScrollArea, QSplitter, QTreeWidget, QTreeWidgetItem, QTreeWidgetItemIterator, QVBoxLayout, QWidget,
 )
 
-from devkit import codetools, hints, project, system, templates, toolchain
-from devkit.buildplan import Plan, plan_for, record_build
+from devkit import codetools, hints, languages, project, system, templates, toolchain
+from devkit.buildplan import Plan, compile_plan, plan_for, read_assembly, record_build
 from devkit import qt as ui
 from devkit.editor import EditorPanel
 from devkit.minicard import MiniCard
 
-FILE_FILTER = "C and C++ sources (*.c *.cpp *.cc *.cxx *.c++);;C sources (*.c);;C++ sources (*.cpp *.cc *.cxx *.c++);;All files (*)"
 # Ctrl+H on Windows and Linux; on macOS Qt turns Ctrl into Cmd, and Cmd+H hides the app, so Xcode's Option+Cmd+F.
 REPLACE_KEY = "Ctrl+Alt+F" if system.IS_MAC else "Ctrl+H"
-LANG_LABEL = {"c": "C", "cpp": "C++"}
-LABEL_LANG = {v: k for k, v in LANG_LABEL.items()}
+LANG_LABEL, LABEL_LANG = languages.LABELS, languages.BY_LABEL
 PATH_ROLE = Qt.ItemDataRole.UserRole
 IS_DIR_ROLE = Qt.ItemDataRole.UserRole + 1
 KIND_TIPS = {
-    "c": "C source", "cpp": "C++ source", "header": "Header: included by sources, not run on its own",
-    "other": "Not a C or C++ file",
+    **{key: f"{label} source" for key, label in LANG_LABEL.items()},
+    "header": "Header: included by sources, not run on its own", "other": f"Not a {languages.names()} file",
 }
 
 
 class Explorer(QFrame):
     """The open folder as a tree, like VS Code's explorer.
 
-    C, C++ and header files get their own icon; a green dot marks the files that
+    C, C++, D and header files get their own icon; a green dot marks the files that
     define main(), the ones F5 can build and run. The tree follows the disk: a
     watcher rescans when files are added, removed or renamed, and the window
     rescans when it comes back to the front, which catches edits made in VS Code.
@@ -108,7 +106,7 @@ class Explorer(QFrame):
         self.empty = QWidget()
         empty_lay = QVBoxLayout(self.empty)
         empty_lay.setContentsMargins(0, 8, 0, 0)
-        empty_lay.addWidget(ui.label("Open a folder to see its C and C++ files, with the ones you can "
+        empty_lay.addWidget(ui.label("Open a folder to see its C, C++ and D files, with the ones you can "
                                      "run marked by a green dot.", "faint", wrap=True))
         empty_lay.addWidget(ui.row(ui.button("Open folder...", window.browse_folder, primary=True)))
         empty_lay.addStretch(1)
@@ -310,7 +308,7 @@ class Explorer(QFrame):
 
     def _chosen(self, item: QTreeWidgetItem | None) -> None:
         path = self._path(item)
-        if path and project.file_kind(path) in ("c", "cpp") and path != self.window.file:
+        if path and project.file_kind(path) in LANG_LABEL and path != self.window.file:
             self.window.set_file(path)
 
     def _activated(self, item: QTreeWidgetItem, _col: int = 0) -> None:
@@ -326,7 +324,7 @@ class Explorer(QFrame):
             return
         menu = QMenu(self)
         kind = "dir" if path.is_dir() else project.file_kind(path)
-        if kind in ("c", "cpp"):
+        if kind in LANG_LABEL:
             busy = self.window.tasks.busy
             mode = self.window.mode()
             run = menu.addAction(f"{toolchain.MODE_TEXT[mode]}   F5",
@@ -372,7 +370,7 @@ class _Limit:
 
 
 def command_tokens(cmd: list[str], folder: Path) -> list[tuple[str, str]]:
-    """The GCC command as (kind, text) pairs, paths shown relative to the file's folder
+    """The compiler command as (kind, text) pairs, paths shown relative to the file's folder
     (-I../common, build/a.exe). kind: compiler, file, include, flag."""
     def rel(path: str) -> str:
         try:
@@ -392,8 +390,11 @@ def command_tokens(cmd: list[str], folder: Path) -> list[tuple[str, str]]:
         elif c == "-o":
             out.append(("flag", c))
             after_o = True
+        elif c.startswith(("-of=", "-od=")):           # DMD and LDC: the output and the objects' folder
+            out.append(("file" if c[2] == "f" else "flag", c[:4] + rel(c[4:])))
         elif c.startswith("-I") and len(c) > 2:
-            out.append(("include", "-I" + rel(c[2:])))
+            head = c[:3] if c[2] == "=" else c[:2]
+            out.append(("include", head + rel(c[len(head):])))
         elif not c.startswith("-") and Path(c).suffix:
             out.append(("file", rel(c)))
         else:
@@ -424,11 +425,12 @@ class LauncherWindow(QMainWindow):
         self.proc: subprocess.Popen | None = None
         self.file: Path | None = None
         self.mini: MiniCard | None = None
-        self.gcc_major = 0
-        self.gcc_version: str | None = None
+        self.compilers: dict[str, toolchain.CompilerInfo] = {}   # per language, once the search is done
         self._compilers: dict[str, str | None] = {}   # found once, not on every keystroke
         s = self.settings
         self.std_by_lang: dict[str, str] = dict(toolchain.DEFAULT_STANDARD, **s.get("standards", {}))
+        self.flags_by_setting: dict[str, str] = {lang.flags_setting: str(s.get(lang.flags_setting, "") or "")
+                                                 for lang in languages.LANGUAGES.values()}
         self.last_output: Path | None = None
         self.show_hints = True                        # read on the UI thread before each build
         self._save_timer = QTimer(self)               # many quick changes, one write to disk
@@ -471,7 +473,7 @@ class LauncherWindow(QMainWindow):
         self.lang.changed.connect(self._lang_changed)
         self.std.currentTextChanged.connect(self._std_changed)
         self.opt.changed.connect(lambda _: self._update_preview())
-        self.extra.textChanged.connect(self._update_preview)
+        self.extra.textChanged.connect(self._extra_changed)
         self.mode_box.currentIndexChanged.connect(self._mode_changed)
         self.console.on_location = self._open_location
         self.editor_panel.saved.connect(self._file_saved)
@@ -502,11 +504,12 @@ class LauncherWindow(QMainWindow):
             self.console.setFont(f)
         self.console.write("Open a folder (Ctrl+Shift+O), a file (Ctrl+O) or start a new one (Ctrl+N), "
                            "then press F5 to build and run. Ctrl+K searches everything.", "muted")
-        self.tasks.run("Looking for GCC...", lambda: toolchain.compiler_info("cpp"), self._show_compiler)
+        self.tasks.run("Looking for compilers...",
+                       lambda: {lang: toolchain.compiler_info(lang) for lang in LANG_LABEL}, self._show_compilers)
 
     # ------------------------------------------------------------ layout
     def _build_header(self) -> QWidget:
-        self.compiler_pill = ui.label("GCC: checking...", "pill")
+        self.compiler_pill = ui.label("Checking compilers...", "pill")
         self.b_new = ui.button("New", self.new_file, icon="doc.plus")
         self.b_new.setToolTip("New file from a template (Ctrl+N)")
         self.b_search = ui.button("", self.open_palette, icon="search", tool=True)
@@ -607,7 +610,8 @@ class LauncherWindow(QMainWindow):
         # ---- compiler: language, standard, optimisation, the checks people switch often
         g = group("Compiler")
         lang = s.get("language", "cpp")
-        self.lang = ui.Segmented(["C", "C++"], LANG_LABEL[lang])
+        lang = lang if lang in LANG_LABEL else "cpp"
+        self.lang = ui.Segmented(list(LANG_LABEL.values()), LANG_LABEL[lang])
         g.add(ui.FieldRow("Language", self.lang))
         self.std = ui.ComboBox()
         self.std.addItems(toolchain.STANDARDS[lang])
@@ -617,15 +621,11 @@ class LauncherWindow(QMainWindow):
         self.opt = ui.Segmented(toolchain.OPTIMISATIONS, s.get("optimisation", "-O0"))
         opt_row = g.add(ui.FieldRow("Optimisation", self.opt, stacked=True))
         opt_row.setToolTip("-O0 to debug (every line runs as written), -O2 or -O3 for speed.")
-        switch(g, "warnings", "Warnings", "-Wall -Wextra -Wpedantic: GCC points out likely mistakes.", True)
+        switch(g, "warnings", "Warnings", "-Wall -Wextra -Wpedantic (-wi for D): the compiler points out likely mistakes.", True)
         switch(g, "debug", "Debug information", "-g: the debugger and crash reports can show your lines.", True)
-        mem = switch(g, "sanitize", "Memory checks",
+        switch(g, "sanitize", "Memory checks",
                      "AddressSanitizer and UBSan (-fsanitize=address,undefined): out-of-bounds, use after free, "
                      "leaks and overflow stop the program with the line. About twice as slow.", False)
-        if not toolchain.sanitizers_supported():
-            mem.box.setChecked(False)
-            mem.set_enabled(False)
-            mem.setToolTip("Not available with MinGW GCC on Windows: use 'Stop on undefined behaviour'.")
         switch(g, "ub_trap", "Stop on undefined behaviour",
                "-fsanitize=undefined (trap): overflow, bad shifts and similar bugs stop the program "
                "instead of giving wrong results.", False)
@@ -688,19 +688,19 @@ class LauncherWindow(QMainWindow):
         more = ui.Group()
         self.more.body_layout.addWidget(more)
         self.groups.append(more)
-        switch(more, "werror", "Treat warnings as errors", "-Werror: a warning stops the build.", False)
+        switch(more, "werror", "Treat warnings as errors", "-Werror (-w for D): a warning stops the build.", False)
         switch(more, "gnu", "GNU extensions", "gnu17 instead of c17, gnu++20 instead of c++20.", False)
         switch(more, "whole_folder", "Compile every file in the folder",
-               "For programs split into several .c or .cpp files.", False)
+               "For programs split into several source files. The modules a D file imports are always compiled.", False)
         if not system.IS_MAC:                     # macOS does not allow fully static executables
-            switch(more, "static", "Static link", "-static: the executable runs on a PC without GCC.", False)
+            switch(more, "static", "Static link", "-static: the executable runs on a PC without the compiler.", False)
         switch(more, "hints", "Explain errors in plain English",
                "After a failed build or a crash, a hint line says what the message means and the usual fix.", True)
-        self.extra = QLineEdit(s.get("extra_flags", ""))
-        self.extra.setPlaceholderText("-DDEBUG -lm")
+        self.extra = QLineEdit(self.flags_by_setting[languages.LANGUAGES[lang].flags_setting])
+        self.extra.setPlaceholderText(languages.LANGUAGES[lang].flags_example)
         extra_row = more.add(ui.FieldRow("Extra flags", self.extra, stacked=True))
-        extra_row.setToolTip("Added to every build. Headers in a folder near the file (common/, include/...) "
-                             "are found without -I.")
+        extra_row.setToolTip("Added to every build; D keeps its own, because its flags are not GCC's. Headers in a "
+                             "folder near the file (common/, include/...) are found without -I.")
         self.more.body_layout.addSpacing(10)
         self.more.body_layout.addWidget(ui.section("Editor"))
         editor = ui.Group()
@@ -759,18 +759,39 @@ class LauncherWindow(QMainWindow):
         return w
 
     # ------------------------------------------------------------ state
-    def _show_compiler(self, info) -> None:
+    def _show_compilers(self, found) -> None:
         self._compilers.clear()
-        if not isinstance(info, toolchain.CompilerInfo) or not info.path:
-            self._pill("GCC not found: install the Classic pack", ui.ERR)
+        self.compilers = found if isinstance(found, dict) else {}
+        self._lang_changed(self.lang.value())       # hide standards this GCC cannot compile
+
+    def _show_compiler_pill(self) -> None:
+        """The compiler of the chosen language, or what to install."""
+        lang = self._lang()
+        if lang not in self.compilers:              # the search is still running
+            return
+        info = self.compilers[lang]
+        if not info.path:
+            what = "D compiler" if lang == "d" else "GCC"
+            self._pill(f"{what} not found: install the {languages.LANGUAGES[lang].pack}", ui.ERR)
         elif info.is_clang:
             self._pill("Only Apple Clang found: install GCC from the Classic pack", ui.WARN)
         else:
-            self.gcc_version = info.version
-            self.gcc_major = toolchain.gcc_major(info.version)
-            self._pill(f"GCC {info.version}", ui.OK)
-            self._lang_changed(self.lang.value())   # hide standards this GCC cannot compile
-        self._update_preview()
+            self._pill(info.title(), ui.OK)
+
+    @property
+    def compiler_version(self) -> str | None:
+        """Of the chosen language's compiler: part of the rebuild record."""
+        info = self.compilers.get(self._lang())
+        return info.version if info and not info.is_clang else None
+
+    @property
+    def gcc_major(self) -> int:
+        return toolchain.gcc_major(self.compiler_version)
+
+    def _compiler(self, lang: str) -> str:
+        if lang not in self._compilers:
+            self._compilers[lang] = toolchain.find_compiler(lang)
+        return self._compilers[lang] or toolchain.compiler_name(lang)
 
     def _pill(self, text: str, color: str) -> None:
         self.compiler_pill.setText(text)
@@ -788,6 +809,22 @@ class LauncherWindow(QMainWindow):
         self.std.addItems(allowed)
         self.std.setCurrentText(wanted if wanted in allowed else toolchain.DEFAULT_STANDARD[lang])
         self.std.blockSignals(False)
+        self.std.setEnabled(len(allowed) > 1)
+        self.std.setToolTip("" if len(allowed) > 1 else "D has one standard: the compiler's version decides.")
+        language = languages.LANGUAGES[lang]
+        self.extra.blockSignals(True)               # D's flags are not GCC's: each keeps its own
+        self.extra.setText(self.flags_by_setting[language.flags_setting])
+        self.extra.setPlaceholderText(language.flags_example)
+        self.extra.blockSignals(False)
+        problems = toolchain.option_problems(lang, self._compiler(lang))
+        for key in ("sanitize", "ub_trap", "gnu", "static"):
+            if key in self.switch_rows:
+                self.switch_rows[key].set_available(problems.get(key, ""))
+        self._show_compiler_pill()
+        self._update_preview()
+
+    def _extra_changed(self, text: str) -> None:
+        self.flags_by_setting[languages.LANGUAGES[self._lang()].flags_setting] = text
         self._update_preview()
 
     def _std_changed(self, value: str) -> None:
@@ -804,7 +841,7 @@ class LauncherWindow(QMainWindow):
             language=self._lang(), standard=self.std.currentText(), optimisation=self.opt.value(),
             warnings=self._checked("warnings"), debug=self._checked("debug"), werror=self._checked("werror"),
             ub_trap=self._checked("ub_trap"), static=self._checked("static"), gnu=self._checked("gnu"),
-            sanitize=self._checked("sanitize") and toolchain.sanitizers_supported(),
+            sanitize=self._checked("sanitize"),
             extra_flags=self.extra.text(), gcc_major=self.gcc_major,
         )
 
@@ -864,9 +901,7 @@ class LauncherWindow(QMainWindow):
         if not self.file:
             return None
         lang = self._lang()
-        if lang not in self._compilers:
-            self._compilers[lang] = toolchain.find_compiler(lang)
-        compiler = self._compilers[lang] or toolchain.compiler_name(lang)
+        compiler = self._compiler(lang)
         sources = self._sources(self._checked("whole_folder"))
         return plan_for(self.file, mode, compiler, sources, self.options())
 
@@ -888,7 +923,7 @@ class LauncherWindow(QMainWindow):
         plan = self._command(self.mode()) if hasattr(self, "mode_box") else self._command()
         if not plan:
             self.preview_plain = ""
-            self.preview.setText(f'<span style="color:{ui.MUTED}">Open a file to see the GCC command.</span>')
+            self.preview.setText(f'<span style="color:{ui.MUTED}">Open a file to see the compiler command.</span>')
             self.b_copy_cmd.setEnabled(False)
             return
         self.b_copy_cmd.setEnabled(True)
@@ -908,7 +943,8 @@ class LauncherWindow(QMainWindow):
     # ------------------------------------------------------------- files
     def browse(self) -> None:
         start = str(self.file.parent) if self.file else ""
-        chosen, _ = QFileDialog.getOpenFileName(self._front(), "Choose a C or C++ file", start, FILE_FILTER)
+        chosen, _ = QFileDialog.getOpenFileName(self._front(), f"Choose a {languages.names()} file", start,
+                                                languages.file_filter())
         if chosen:
             self.set_file(Path(chosen))
 
@@ -935,7 +971,7 @@ class LauncherWindow(QMainWindow):
     def set_file(self, path: Path) -> bool:
         """Make `path` the current file and show it in the editor. False if the user chose
         to stay on a file with unsaved changes."""
-        # Absolute, because GCC runs inside the file's folder: a relative path such as
+        # Absolute, because the compiler runs inside the file's folder: a relative path such as
         # "examples/c/a.c" would then point at examples/c/examples/c/a.c.
         path = Path(path).resolve()
         if path != self.file and not self._confirm_leave():
@@ -943,7 +979,7 @@ class LauncherWindow(QMainWindow):
             return False
         lang = toolchain.detect_language(path)
         if lang is None:
-            self.console.write(f"warning: {path.name} is not a .c or .cpp file. Choose the language yourself.")
+            self.console.write(f"warning: {path.name} is not a {languages.extension_list()} file. Choose the language yourself.")
         elif lang != self._lang():
             self.lang.set_value(LANG_LABEL[lang])
             self._lang_changed(LANG_LABEL[lang])
@@ -1027,8 +1063,7 @@ class LauncherWindow(QMainWindow):
             p = p.resolve()
         except OSError:
             return False
-        if not p.is_file() or p.suffix.lower() not in (*toolchain.C_EXTENSIONS, *toolchain.CPP_EXTENSIONS,
-                                                         ".h", ".hpp", ".hh", ".hxx", ".inl", ".tpp"):
+        if not p.is_file() or project.file_kind(p) == "other":
             return False
         if self.in_mini:                              # the card has no editor: VS Code is beside it
             return system.open_in_vscode(p, line)
@@ -1077,29 +1112,23 @@ class LauncherWindow(QMainWindow):
 
     # ------------------------------------------------------- build & run
     def _needs_build(self, plan: Plan) -> bool:
-        rebuild, reason = toolchain.needs_build(plan.out, plan.cmd, self.gcc_version, plan.sources)
+        rebuild, reason = toolchain.needs_build(plan.out, plan.cmd, self.compiler_version, plan.sources)
         if rebuild and plan.out.exists():
             self.tasks.log(f"Rebuilding: {reason}.")
         return rebuild
 
     def _record_build(self, plan: Plan) -> None:
-        record_build(plan, self.gcc_version)
+        record_build(plan, self.compiler_version)
 
     def _compile(self, plan: Plan) -> bool:
         cmd, out = plan.cmd, plan.out
         if not Path(cmd[0]).is_absolute() and not system.find_tool(cmd[0]):
-            self.tasks.log(f"error: {cmd[0]} not found. Install the Classic pack in the setup app.")
-            self.tasks.ui(lambda: self._set_status("error", "GCC not found"))
+            self.tasks.log(f"error: {toolchain.missing_compiler(plan.opts.language)}")
+            self.tasks.ui(lambda: self._set_status("error", "Compiler not found"))
             return False
-        out.parent.mkdir(parents=True, exist_ok=True)
         self.tasks.ui(lambda: (self.b_stop.setEnabled(True), self._set_status("busy", "Compiling...")))
         start = time.perf_counter()
-        seen: list[str] = []
-
-        def log(line: str) -> None:
-            seen.append(line)
-            self.tasks.log(line)
-        rc = system.run_stream(cmd, log, env=system.toolchain_env(), cwd=plan.cwd)
+        rc, seen = compile_plan(plan, self.tasks.log, echo=True)
         took = time.perf_counter() - start
         self.tasks.ui(lambda: self._show_diagnostics(plan, seen))
         if rc == system.EXIT_CANCELLED:
@@ -1154,6 +1183,11 @@ class LauncherWindow(QMainWindow):
         mode = mode or self.mode()
         plan = self._ready(mode)
         if not plan:
+            return
+        problem = toolchain.mode_problem(mode, plan.opts.language, plan.cmd[0])
+        if problem:
+            self.console.write(f"error: {problem}")
+            self._set_status("error", "Not available here")
             return
         args = toolchain.split_flags(self.args.text())
         stdin_text = toolchain.clean_input(self.stdin_box.toPlainText())   # pasted from a web page, too
@@ -1239,7 +1273,7 @@ class LauncherWindow(QMainWindow):
                            "Paste the sample input in the Input box and press F5 again.")
 
     def _run_env(self, plan: Plan) -> dict:
-        """The program's environment: GCC's folders on PATH, and readable sanitizer reports."""
+        """The program's environment: the toolchain's folders on PATH, and readable sanitizer reports."""
         return toolchain.sanitizer_env() if plan.opts.sanitize else system.toolchain_env()
 
     def _popen(self, exe: Path, args: list[str], cwd: Path, env: dict | None = None, measure: bool = False,
@@ -1343,7 +1377,7 @@ class LauncherWindow(QMainWindow):
         self.tasks.log(f"✓ Finished in {took:.3f} s, {desc}{mem}" if rc == 0
                        else f"error: {desc} (after {took:.3f} s){mem}")
         if self.show_hints and rc not in (0, system.EXIT_CANCELLED):
-            found = hints.sanitizer_hints(tail.splitlines())
+            found = hints.runtime_hints(tail.splitlines())
             crash = hints.crash_hint(desc) if rc != 1 else None
             for h in found or ([crash] if crash else []):
                 self.tasks.log(f"hint: {h}")
@@ -1397,12 +1431,7 @@ class LauncherWindow(QMainWindow):
     def _report_standalone(self, plan: Plan) -> None:
         size = plan.out.stat().st_size / 1024 if plan.out.exists() else 0
         self.tasks.log(f"✓ Standalone executable: {plan.out}  ({size:,.0f} KB)")
-        if system.IS_MAC:
-            self.tasks.log("note: macOS does not allow fully static programs; the GCC runtime is linked in, "
-                           "the system libraries come from macOS itself.")
-        else:
-            self.tasks.log("It is statically linked: copy it to another computer with the same system "
-                           "and it runs without GCC.")
+        self.tasks.log(toolchain.standalone_note(plan.opts.language))
         if system.IS_WINDOWS:
             self.tasks.log("note: Windows SmartScreen may warn about it on other PCs, because it is not signed.")
         out = plan.out
@@ -1512,7 +1541,7 @@ class LauncherWindow(QMainWindow):
                         self.tasks.log(f"        │ {line[:200]}")
                 if self.show_hints:
                     extra = ([hints.TIME_LIMIT_HINT] if code == "TLE" else
-                             hints.sanitizer_hints(res.output.splitlines(), 1) or
+                             hints.runtime_hints(res.output.splitlines(), 1) or
                              ([hints.crash_hint(why)] if code == "RE" and hints.crash_hint(why) else []))
                     for h in extra:
                         self.tasks.log(f"        hint: {h}")
@@ -1540,7 +1569,8 @@ class LauncherWindow(QMainWindow):
             return
         env = system.toolchain_env()
         rows: list[tuple[str, list[float], int]] = []
-        for level in toolchain.COMPARE_LEVELS:
+        levels = toolchain.compare_levels(plan.opts.language, plan.cmd[0])
+        for level in levels:
             if system.cancelled():
                 break
             opts = toolchain.compare_options(plan.opts, level)
@@ -1550,7 +1580,7 @@ class LauncherWindow(QMainWindow):
             self.tasks.log(f"── {level} ──────────────────────────")
             if not self._build_if_needed(sub):
                 rows.append((level, [], 0))
-                if level == toolchain.COMPARE_LEVELS[0]:
+                if level == levels[0]:
                     return                            # it does not compile: the errors are above
                 continue
             self.tasks.ui(lambda lv=level: (self.b_stop.setEnabled(True), self._set_status("busy", f"Timing {lv}...")))
@@ -1648,7 +1678,7 @@ class LauncherWindow(QMainWindow):
             self.tasks.log(f"error: could not open a terminal: {exc}")
             return
         self.tasks.log(f"Started {Path(debugger).name} on {plan.out.name} in a terminal. "
-                       "Try: break main, run, next, print <variable>, continue, quit.")
+                       + toolchain.debugger_tip(plan.opts.language))
         self.tasks.ui(lambda: self._set_status("ok", "Debugger open in a terminal"))
 
     # ------------------------------------------------- new file, search
@@ -1656,17 +1686,10 @@ class LauncherWindow(QMainWindow):
         if not self._compile(plan):
             return
         try:
-            text = plan.out.read_text(encoding="utf-8", errors="replace")
+            lines = read_assembly(plan)
         except OSError as exc:
             self.tasks.log(f"error: cannot read {plan.out.name}: {exc}")
             return
-        filt = system.find_tool("c++filt")
-        if filt and plan.opts.language == "cpp":      # _Z3sumPKfi  ->  sum(float const*, int)
-            rc, demangled = system.run_capture([filt], env=system.toolchain_env(), cwd=plan.cwd, timeout=30,
-                                               input_text=text)
-            if rc == 0 and demangled.strip():
-                text = demangled
-        lines = codetools.clean_assembly(text, plan.file)
         count = sum(1 for ln in lines if ln.startswith("        "))
         self.tasks.log("──────────────────────────────")
         for ln in lines:
@@ -1681,10 +1704,8 @@ class LauncherWindow(QMainWindow):
         if plan.opts.optimisation != self.opt.value():
             self.tasks.log(f"note: using {plan.opts.optimisation}: GCC vectorises loops from -O3 "
                            "(and only a few at -O2).")
-        seen: list[str] = []
-        plan.out.parent.mkdir(parents=True, exist_ok=True)
         self.tasks.ui(lambda: (self.b_stop.setEnabled(True), self._set_status("busy", "Compiling...")))
-        rc = system.run_stream(plan.cmd, seen.append, env=system.toolchain_env(), cwd=plan.cwd)
+        rc, seen = compile_plan(plan, lambda _line: None)
         if rc != 0:
             for ln in seen:
                 if "error" in ln.lower():
@@ -1907,7 +1928,8 @@ class LauncherWindow(QMainWindow):
         s.set("optimisation", self.opt.value())
         for key, box in self.checks.items():
             s.set(key, box.isChecked())
-        s.set("extra_flags", self.extra.text())
+        for key, flags in self.flags_by_setting.items():
+            s.set(key, flags)
         s.set("args", self.args.text())
         s.set("run_mode", self.mode())
         s.set("bench_runs", self.runs_box.value())

@@ -1,4 +1,4 @@
-"""Plain-English hints for the most common GCC and linker messages.
+"""Plain-English hints for the most common compiler and linker messages (GCC, and D's compilers).
 
 After a failed build the launcher shows, under the compiler's own output, one short
 "hint:" line per distinct problem: what the message means and the usual fix.
@@ -11,6 +11,47 @@ import re
 
 # (pattern on one line of GCC output, hint). {0}, {1}... are the pattern's groups.
 RULES: list[tuple[re.Pattern, str]] = [(re.compile(p, re.I), h) for p, h in [
+    # ---- D (DMD, LDC and GDC share their front end, so they share these messages; DMD quotes
+    # with `backticks`, GDC with ‘these’)
+    (r"semicolon needed to end declaration|semicolon expected|found [`‘]?.+?[`’]? when expecting [`‘]?;",
+     "A semicolon is missing at the end of the statement before this one."),
+    (r"found [`‘]?.+?[`’]? when expecting [`‘]?\)",
+     "A closing bracket ) is missing: count the ( and ) on that line."),
+    (r"matching [`‘]\}[`’] expected|unmatched [`‘]\{",
+     "A closing brace }} is missing: a function, loop or if block is never closed."),
+    (r"undefined identifier [`‘](writeln|writefln|writef|write|readln|readf|File)[`’]",
+     "'{0}' comes from std.stdio: add  import std.stdio;  at the top."),
+    (r"[`‘](\w+)[`’] is not defined, perhaps [`‘]import ([\w.]+);",
+     "'{0}' comes from the module {1}: add  import {1};  at the top."),
+    (r"undefined identifier [`‘](\w+)[`’]",
+     "'{0}' is unknown here: check its spelling, declare it before using it, or import the module it comes from (std.stdio, std.algorithm, std.conv...)."),
+    (r"has non-identifier characters in filename",
+     "D takes a module's name from its file's, which must be letters, digits and _ and not start with a digit. Put  module some_name;  on the first line, or rename the file."),
+    (r"unable to read module [`‘](\w+)[`’]|module [`‘](\w+)[`’] is in file .* which cannot be read",
+     "The module '{0}' cannot be found: check the import's spelling, and that the file is next to this one (import a.b means a/b.d)."),
+    (r"cannot implicitly convert expression .* of type [`‘](.+?)[`’] to [`‘](.+?)[`’]",
+     "A value of type '{0}' is given where '{1}' is expected, and D will not lose information silently: convert it with to!{1}(x) (import std.conv) or cast({1}) x."),
+    (r"no property [`‘](\w+)[`’] for",
+     "'{0}' is neither a member of this type nor a function that takes it first: check the spelling, or import its module (std.algorithm, std.range, std.array, std.string)."),
+    (r"cannot modify [`‘]?(const|immutable|inout)",
+     "This is {0}, so it can never change: remove {0} from its declaration, or work on a copy (.dup)."),
+    (r"is not callable using argument types",
+     "The arguments do not match the function's parameters: compare their number and types with the declaration."),
+    (r"has no [`‘]return[`’] statement, but is expected to return",
+     "A function that should return a value can end without a return: add a return on every path."),
+    (r"use [`‘]\{ \}[`’] for an empty statement",
+     "A ; right after for(...), while(...) or if(...) is an empty body: remove it, or write {{ }} if you mean it."),
+    (r"assignment cannot be used as a condition",
+     "if (x = 5) assigns instead of comparing: write if (x == 5)."),
+    (r"is shadowing variable",
+     "A variable of an outer block already has this name, and D forbids hiding it: rename one of them."),
+    (r"non-final [`‘]?switch[`’]? statement without a default|switch.* without a [`‘]?default",
+     "Every switch in D needs a default: add  default: break;  (or use final switch with an enum)."),
+    (r"subsystem must be defined|undefined symbol: main\b",
+     "There is no main() function to start the program: this file is probably a module other files import, not a program."),
+    (r"undefined symbol: (\S+)",
+     "The linker cannot find the body of '{0}': its module is imported but not compiled, or a C library is missing. Try 'Compile every file in the folder'."),
+    # ---- GCC
     (r"expected ['‘]?;['’]? before",
      "A semicolon is missing at the end of the line before this one (or of this statement)."),
     (r"expected ['‘]?\)['’]? before|expected ['‘]?\)['’]? at end of input",
@@ -137,9 +178,22 @@ def crash_hint(description: str) -> str | None:
     return None
 
 
-# What the AddressSanitizer / UndefinedBehaviorSanitizer reports mean ("Memory checks" option).
+# What the AddressSanitizer / UndefinedBehaviorSanitizer reports mean ("Memory checks" option),
+# and the exceptions a D program ends with.
 # Searched in the program's own output; the most specific first.
-SANITIZER_RULES: list[tuple[re.Pattern, str]] = [(re.compile(p, re.I), h) for p, h in [
+_D_THROWN = re.compile(r"^[\w.]+@\S.*\(\d+\)")      # an uncaught D exception: type@file(line)
+RUNTIME_RULES: list[tuple[re.Pattern, str]] = [(re.compile(p, re.I), h) for p, h in [
+    (r"ArrayIndexError@|RangeError@",
+     "An index outside the array, or a key that is not in the associative array (test it with  key in aa  first). "
+     "The number in brackets after the file's name is the line."),
+    (r"ArraySliceError@",
+     "A slice a[i .. j] outside the array: it needs i <= j <= a.length."),
+    (r"AssertError@",
+     "An assert, a contract or a unittest failed: the number in brackets is its line."),
+    (r"ConvException@|ConvOverflowException@",
+     "Text that is not a number of that type was converted: strip() the line first, and check that the input is what you expect."),
+    (r"(?:Stdio|File|Errno)Exception@",
+     "A file could not be opened, read or written: check its name and the folder the program runs in."),
     (r"AddressSanitizer: heap-buffer-overflow",
      "Out of bounds on the heap: an index one past the end of a vector, new[] or malloc block, or a size computed too small. "
      "The first 'at file:line' under the report is the bad access."),
@@ -175,13 +229,14 @@ SANITIZER_RULES: list[tuple[re.Pattern, str]] = [(re.compile(p, re.I), h) for p,
 ]]
 
 
-def sanitizer_hints(lines: list[str], limit: int = 2) -> list[str]:
-    """Hints for the sanitizer reports in a program's output (at most `limit`)."""
+def runtime_hints(lines: list[str], limit: int = 2) -> list[str]:
+    """Hints for the reports in a program's output (at most `limit`): the sanitizers', and the
+    errors D programs stop with (core.exception.ArrayIndexError@a.d(4): ...)."""
     out: list[str] = []
     for line in lines:
-        if "Sanitizer" not in line and "runtime error:" not in line:
+        if "Sanitizer" not in line and "runtime error:" not in line and not _D_THROWN.match(line):
             continue
-        for rx, text in SANITIZER_RULES:
+        for rx, text in RUNTIME_RULES:
             if rx.search(line):
                 if text not in out:
                     out.append(text)

@@ -1,13 +1,16 @@
 """Tab completion for cdk: `cdk completion bash|zsh|powershell` prints a script to load
 from the shell's start-up file. No Qt, no files written: the user decides where it goes.
 
-The first word completes to a command or a C/C++ file (cdk bv runs bfs_v2.cpp, so a file
-is a valid first word); later words complete to C/C++ files and folders."""
+The first word completes to a command or a source file (cdk bv runs bfs_v2.cpp, so a file
+is a valid first word); later words complete to C, C++ and D files and folders."""
 
 from __future__ import annotations
 
+from . import languages
+
 SHELLS = ("bash", "zsh", "powershell")
-SOURCE_EXTENSIONS = ("c", "cpp", "cc", "cxx", "h", "hpp")
+# Without .c++: a + means something else in the zsh and bash patterns below.
+SOURCE_EXTENSIONS = tuple(e[1:] for e in languages.SOURCE_EXTENSIONS if "+" not in e) + ("h", "hpp")
 
 LOAD_HINT = {
     "bash": 'eval "$(cdk completion bash)"            # in ~/.bashrc',

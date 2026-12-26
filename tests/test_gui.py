@@ -265,6 +265,13 @@ class SetupWindowTests(unittest.TestCase):
             self.assertTrue(wait_until(lambda: idle(self.window.tasks), 60))
             post.assert_called_once()
 
+    def test_new_project_offers_every_language(self):
+        w = self.window
+        for label, standard in (("D", "d2"), ("C", "c17"), ("C++", "c++20")):
+            w.proj_lang.set_value(label)
+            w._proj_lang_changed(label)
+            self.assertEqual((w.proj_std.currentText(), w.proj_std.isEnabled()), (standard, label != "D"))
+
     def test_verify_lists_every_tool(self):
         self.window.check_tools()
         self.assertTrue(wait_until(lambda: idle(self.window.tasks), 120))
@@ -307,6 +314,76 @@ class LauncherWindowTests(unittest.TestCase):
         self.window.run(mode)
         self.assertTrue(wait_until(lambda: idle(self.window.tasks), timeout))
         return self.window.console.toPlainText()
+
+    # ---- D
+    def test_a_d_file_changes_the_language_and_its_options(self):
+        w = self.window
+        w.extra.setText("-DLOCAL")
+        with mock.patch.dict(w._compilers, {"d": "/usr/bin/gdc"}):
+            self.source("a.d", "void main() {}\n")
+            self.assertEqual(w.lang.value(), "D")
+            self.assertEqual((w.std.currentText(), w.std.isEnabled()), ("d2", False))
+            self.assertEqual(w.extra.text(), "")              # GCC's flags are not D's
+            w.extra.setText("-fversion=LOCAL")
+            self.assertFalse(w.switch_rows["gnu"].box.isEnabled())
+            self.assertFalse(w.switch_rows["ub_trap"].box.isEnabled())
+            self.assertIn("gdc", w.preview_plain)
+            self.assertIn("-fversion=LOCAL", w.preview_plain)
+            self.assertNotIn("-std", w.preview_plain)
+            self.source("b.c", "int main(void) { return 0; }\n")
+            self.assertEqual((w.lang.value(), w.extra.text()), ("C", "-DLOCAL"))
+            self.assertTrue(w.std.isEnabled() and w.switch_rows["gnu"].box.isEnabled())
+            self.source("a.d", "void main() {}\n")
+            self.assertEqual(w.extra.text(), "-fversion=LOCAL")
+        w.extra.setText("")
+        self.source("b.c", "int main(void) { return 0; }\n")
+        w.extra.setText("")
+
+    def test_a_missing_d_compiler_is_named(self):
+        w = self.window
+        with mock.patch.dict(w._compilers, {"d": None}), mock.patch.object(system, "find_tool", lambda n: None), \
+                mock.patch.dict(w.compilers, {"d": toolchain.CompilerInfo(None, None, False)}):
+            self.source("a.d", "void main() {}\n")
+            self.assertIn("D language pack", w.compiler_pill.text())
+            self.assertIn("D language pack", self.run_and_wait())
+
+    def test_a_mode_the_compiler_lacks_says_so(self):
+        with mock.patch.dict(self.window._compilers, {"d": "/opt/dmd"}):
+            self.source("a.d", "void main() {}\n")
+            self.assertIn("Install GDC", self.run_and_wait(mode="vec"))
+
+    @unittest.skipUnless(toolchain.find_compiler("d"), "no D compiler")
+    def test_builds_and_runs_d(self):
+        self.source("sum.d", 'import std.stdio;\nvoid main() {\n    int a, b;\n    readf(" %d %d", &a, &b);\n'
+                             '    writeln("sum=", a + b);\n}\n')
+        self.window.stdin_box.setPlainText("4 38")
+        out = self.run_and_wait()
+        self.assertIn("sum=42", out)
+        self.assertIn("exit code 0", out)
+
+    @unittest.skipUnless(toolchain.find_compiler("d"), "no D compiler")
+    def test_d_errors_are_underlined(self):
+        self.source("bad.d", "void main() {\n    int x = 3.5;\n}\n")
+        out = self.run_and_wait()
+        self.assertIn("bad.d:2:", out)
+        self.assertIn("hint:", out)
+        self.assertEqual([(d.line, d.severity) for d in self.window.editor_panel.editor.diagnostics], [(2, "error")])
+
+    def test_d_colouring(self):
+        """/+ comments +/ nest, and `raw strings` have no escapes."""
+        self.source("c.d", "/+ a /+ b +/\nint c; +/ int d;\nauto s = `x\\`; int e;\n")
+        document = self.window.editor_panel.editor.document()
+
+        def colours(line: int, word: str) -> str:
+            block = document.findBlockByNumber(line)
+            at = block.text().index(word)
+            return next((f.format.foreground().color().name() for f in block.layout().formats()
+                         if f.start <= at < f.start + f.length), "")
+        comment, keyword = colours(0, "b +/"), colours(1, "int d")
+        self.assertEqual(colours(1, "int c"), comment)
+        self.assertNotEqual(comment, keyword)
+        self.assertEqual(colours(2, "int e"), keyword)
+        self.assertNotIn(colours(2, "x"), ("", keyword, comment))
 
     def open_and_wait(self, folder: Path) -> None:
         self.window.open_folder(folder)

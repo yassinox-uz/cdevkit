@@ -7,7 +7,7 @@
   <img alt="licence MIT" src="https://img.shields.io/badge/licence-MIT-lightgrey">
 </p>
 
-A small Python app that sets up a complete **GCC** development environment for C and C++ on **Windows, macOS and Linux**, plus a launcher that compiles and runs a single file with the standard you choose.
+A small Python app that sets up a complete **GCC** development environment for C and C++ on **Windows, macOS and Linux**, with **D** as an optional extra, plus a launcher that compiles and runs a single file with the standard you choose.
 
 <p align="center">
   <img src="docs/launcher.png" alt="Launcher, dark appearance" width="49%">
@@ -20,6 +20,15 @@ A small Python app that sets up a complete **GCC** development environment for C
 
 **Documentation:** [User guide](docs/USER_GUIDE.md) (every feature, option and shortcut) ·
 [How it works](docs/ARCHITECTURE.md) (for contributors) · [Changelog](CHANGELOG.md)
+
+## New in 1.9.0: D, next to C and C++
+
+- **D files work like C and C++ files** in the launcher, the mini card and `cdk`: build, run, samples and verdicts,
+  assembly, comparison, hints, colours, autocomplete, parameter hints, templates. `cdk new sol.d` starts one.
+- The new **D language** pack installs the compiler: DMD on Windows, LDC on macOS, GDC on Linux. Any of the
+  three is used if you already have one. C and C++ do not need it.
+- **96 test programs** in C, C++ and D under [tests/programs](tests/programs/README.md), 20 of them the same
+  problem solved in all three languages: a good place to compare them.
 
 ## New in 1.8.0: input the way contest problems give it
 
@@ -168,7 +177,7 @@ Then click **Install pack** on the Classic pack, go to **Verify** and click **Co
 
 ## Examples to test with
 
-The `examples/` folder has 13 small C and C++ programs: hello world, input, pointers, classes, C++20 and C++23 features, a crash demo, and four programs that draw images (gradient, Sierpinski triangle, Mandelbrot set, shapes). See [examples/README.md](examples/README.md).
+The `examples/` folder has 23 small C, C++ and D programs: hello world, input, pointers, classes, C++20 and C++23 features, D's ranges, a crash demo, contest problems with their samples, and five programs that draw images (gradient, Sierpinski triangle, Mandelbrot set, shapes, plasma). See [examples/README.md](examples/README.md).
 
 ## How each system gets GCC
 
@@ -176,6 +185,7 @@ The `examples/` folder has 13 small C and C++ programs: hello world, input, poin
 |---|---|---|---|
 | Installs programs with | winget | Homebrew | apt, dnf or pacman |
 | GCC comes from | MSYS2 (UCRT64) | Homebrew (`gcc-15`, `g++-15`) | your distribution |
+| D compiler (optional) | DMD | LDC | GDC |
 | Debugger | GDB | LLDB (Xcode tools), CodeLLDB in VS Code | GDB |
 | PATH set up by the app | user PATH in the registry | `~/.zprofile` | nothing needed |
 | Administrator rights | Windows prompt (UAC) | your password, in Terminal, once for Homebrew | one password dialog for all packages |
@@ -187,6 +197,7 @@ On macOS, plain `gcc` and `g++` are Apple Clang in disguise. The app always uses
 | Pack | Contents |
 |---|---|
 | **Classic** (recommended) | GCC, GDB, CMake + Ninja, Make, Git, VS Code, C/C++ and CMake Tools extensions. Plus MSYS2 on Windows; Xcode Command Line Tools, Homebrew and CodeLLDB on macOS |
+| **D language** | The D compiler (DMD, LDC or GDC), DUB, code-d extension |
 | **Code quality** | clang-format, clang-tidy, clangd, Cppcheck, Catch2, GoogleTest, clangd and Error Lens extensions |
 | **GitHub in VS Code** | Pull Requests, Actions and GitLens extensions |
 | **Extras** | **GitHub CLI**, ccache, Doxygen, Google Benchmark, Doxygen comment generator, Hex Editor |
@@ -198,18 +209,18 @@ After installing, the app configures things: the toolchain goes on PATH, and VS 
 | Page | What it does |
 |---|---|
 | **Packs** | Install a whole pack or single items. Installed items show a green dot and are skipped. |
-| **Configure** | PATH, VS Code settings, Git identity, GitHub sign-in (`gh auth login`), and a **New project** generator: a CMake project with build (`Ctrl+Shift+B`) and debug (`F5`) already set up. |
-| **Verify** | Shows the version of every tool, then compiles and runs a C and a C++ test program. On Windows it also warns when another MinGW comes before MSYS2's GCC on PATH. |
+| **Configure** | PATH, VS Code settings, Git identity, GitHub sign-in (`gh auth login`), and a **New project** generator: a CMake project for C or C++, a DUB project for D, with build (`Ctrl+Shift+B`) and debug (`F5`) already set up. |
+| **Verify** | Shows the version of every tool, then compiles and runs a C, a C++ and (if its compiler is installed) a D test program. On Windows it also warns when another MinGW comes before MSYS2's GCC on PATH. |
 
 A **Cancel** button under the pages stops whatever is running, and any command that hangs is stopped after an hour.
 
 ## The launcher
 
-Open a project folder or a single `.c` or `.cpp` file, pick C or C++ and the standard (C89 to C23, C++98 to C++26), choose warnings and optimisation, then press **F5**. The file opens in the built-in editor, and **F5** saves it before building. The exact GCC command is shown above the output. Lines with errors and warnings are underlined in the editor, and double-clicking an error in the output jumps to it (to VS Code for a file the editor cannot show). Standards your GCC is too old for are hidden. Crashes are explained in words (access violation, stack overflow, missing DLL...).
+Open a project folder or a single `.c`, `.cpp` or `.d` file, pick the language and the standard (C89 to C23, C++98 to C++26; D has one), choose warnings and optimisation, then press **F5**. The file opens in the built-in editor, and **F5** saves it before building. The exact compiler command is shown above the output. Lines with errors and warnings are underlined in the editor, and double-clicking an error in the output jumps to it (to VS Code for a file the editor cannot show). Standards your GCC is too old for are hidden. Crashes are explained in words (access violation, stack overflow, missing DLL...).
 
-**Open folder...** shows the folder in an explorer on the left, like VS Code's: C, C++ and header files each have their own icon, and a **green dot** marks every file that defines `main()`, the ones **F5** can build and run. Click a file to make it the current one, double-click it to open it in VS Code, right-click for Run, **Run as** (any of the run modes below), Build and Show in file manager. Opening a folder picks its first runnable file, so **F5** works straight away. `build/`, hidden folders and empty folders are left out; tick **Show other files** to see everything else. The tree follows the disk: new, renamed and deleted files show up by themselves, and a `main()` you add in VS Code gets its dot when you come back to the launcher. The folder is remembered, and `launcher_app.py <folder>` opens one directly.
+**Open folder...** shows the folder in an explorer on the left, like VS Code's: C, C++, D and header files each have their own icon, and a **green dot** marks every file that defines `main()`, the ones **F5** can build and run. Click a file to make it the current one, double-click it to open it in VS Code, right-click for Run, **Run as** (any of the run modes below), Build and Show in file manager. Opening a folder picks its first runnable file, so **F5** works straight away. `build/`, hidden folders and empty folders are left out; tick **Show other files** to see everything else. The tree follows the disk: new, renamed and deleted files show up by themselves, and a `main()` you add in VS Code gets its dot when you come back to the launcher. The folder is remembered, and `launcher_app.py <folder>` opens one directly.
 
-**Mini card.** The card button in the toolbar (or `Ctrl+Shift+M`) swaps the window for a small one to keep beside VS Code: the file, **Build**, **Run**, **Stop**, the standard, the run mode, the input box and the output. It stays on top of other windows (the pin turns that off). Choose a file from its menu, which lists the other C and C++ files of the folder, or drop one on it. Turn on **Run again on every save** and each save in VS Code runs the program. The launcher remembers that you left it as a card, and `launcher.bat --mini` (or `./launcher.sh --mini`) opens it that way.
+**Mini card.** The card button in the toolbar (or `Ctrl+Shift+M`) swaps the window for a small one to keep beside VS Code: the file, **Build**, **Run**, **Stop**, the standard, the run mode, the input box and the output. It stays on top of other windows (the pin turns that off). Choose a file from its menu, which lists the other C, C++ and D files of the folder, or drop one on it. Turn on **Run again on every save** and each save in VS Code runs the program. The launcher remembers that you left it as a card, and `launcher.bat --mini` (or `./launcher.sh --mini`) opens it that way.
 
 | Shortcut | Action |
 |---|---|
@@ -232,7 +243,7 @@ Open a project folder or a single `.c` or `.cpp` file, pick C or C++ and the sta
 | `Ctrl+/` | Comment or uncomment the selected lines |
 | `Tab` / `Shift+Tab` | Indent / unindent the selected lines (4 spaces) |
 
-The executable goes into a `build/` folder next to your source file, with a small `<name>.stamp.json` that records the command, the GCC version and the headers your code includes. That is how **F5** knows when to rebuild: changing `-O0` to `-O2`, a header in an `-Iinclude` folder or the compiler all trigger a new build, not only editing the `.c` or `.cpp` file.
+The executable goes into a `build/` folder next to your source file, with a small `<name>.stamp.json` that records the command, the compiler version and the headers your code includes. That is how **F5** knows when to rebuild: changing `-O0` to `-O2`, a header in an `-Iinclude` folder or the compiler all trigger a new build, not only editing the source file. The modules a D file imports are found, compiled with it and watched too.
 
 ### Run modes
 
@@ -264,6 +275,20 @@ About the standalone executable:
 - **Linux**: fully static, so it runs on another Linux of the same architecture.
 - **macOS**: Apple does not allow fully static programs. The GCC runtime (`libgcc`, `libstdc++`) is linked in, and the system libraries come from macOS itself, so it runs on other Macs with the same processor type.
 
+### What differs for D
+
+| | |
+|---|---|
+| Compiler | GDC if it is there, then LDC, then DMD |
+| **Vectorisation report** | GDC only: the report is GCC's |
+| **Debug in a terminal** | Not on Windows: DMD writes Microsoft's debug format, which GDB cannot read. Use VS Code (`cppvsdbg`) |
+| **Memory checks** | LDC only. D checks array bounds itself, at every optimisation level |
+| **Compare optimisation levels** | With DMD, `-O0` and `-O2` only: it has no levels between |
+| **Show assembly** | With DMD, without the source lines |
+| **Standalone executable** | D's library is inside. On Windows it may need `vcruntime140.dll`; on Linux, a C library at least as recent |
+| **Extra flags** | Kept apart from C and C++'s. Written DMD's way (`-version=LOCAL`, `-unittest`), translated for GDC and LDC |
+| File names | A D module's name must be a word: `01_hello.d` needs a `module hello;` line. New files get one |
+
 A program that prints a lot does not slow the window down: if output arrives faster than it can be shown, the oldest waiting part is skipped and the log says so.
 
 ## Common problems
@@ -291,13 +316,13 @@ python -m venv .venv
 .venv/bin/python setup_app.py                    # or launcher_app.py
 ```
 
-Run the tests (189 of them, including GUI tests drawn off screen, so no window opens):
+Run the tests (315 of them, including GUI tests drawn off screen, so no window opens):
 
 ```
 QT_QPA_PLATFORM=offscreen python -m unittest discover tests     # PowerShell: $env:QT_QPA_PLATFORM="offscreen"
 ```
 
-The GUI tests also measure how long the window stops responding while output floods in and while a 2 400-file folder is scanned, so a freeze shows up as a failing test. CI runs everything on Windows, macOS and Linux with Python 3.10 and 3.13.
+The GUI tests also measure how long the window stops responding while output floods in and while a 2 400-file folder is scanned, so a freeze shows up as a failing test. CI runs everything on Windows, macOS and Linux with Python 3.10 and 3.13, with DMD, LDC and GDC respectively. Tests that need a D compiler are skipped without one.
 
 PySide6 is kept below 6.12 in `requirements.txt`: version 6.12.0 crashes after about a thousand Qt callbacks on Python 3.10. Lift the cap once a 6.12.x release passes `tests/test_gui.py`.
 
@@ -312,16 +337,18 @@ cdk / cdk.cmd / cdk.py  The cdk command line (macOS and Linux / Windows / the Py
 devkit/
   packs.py            The packs, with per-system package names. Edit this to add tools.
   installer.py        Detects and installs (winget, MSYS2, Homebrew, apt, dnf, pacman, VS Code)
-  toolchain.py        Finds GCC, builds the command line, the run modes, samples, verdicts, the comparison
+  languages.py        C, C++ and D: names, extensions, standards. The one place that lists the languages
+  dlang.py            What is particular to D: GDC, LDC and DMD, modules, comments, messages
+  toolchain.py        Finds the compilers, builds the command line, the run modes, samples, verdicts, the comparison
   runner.c            devkit-run: starts a program and records its peak memory (Linux, macOS)
   project.py          Scans a folder for the launcher's explorer and finds the files with main()
-  project_template.py The "New project" CMake template
+  project_template.py The "New project" templates: CMake for C and C++, DUB for D
   vscode_settings.py  Safe merge into VS Code's settings.json
   configure.py        Git and GitHub actions
   system.py           PATH, processes, terminals, finding tools
   qt.py               Qt (PySide6) theme (light/dark, accents, fonts, icons), shared widgets,
                       the Ctrl+K palette, the New file dialog and the background task runner
-  hints.py            Plain-English hints for GCC, linker and crash messages
+  hints.py            Plain-English hints for compiler, linker and crash messages
   editor.py           The launcher's code editor: colours, line numbers, error underlines, find and replace,
                       autocomplete, parameter hints, matching brackets, moving lines, status line
   signatures.py       Parameter hints: the file's own functions and a table of library functions
@@ -333,13 +360,14 @@ devkit/
   fuzzy.py            Fuzzy matching for the Ctrl+K palette and cdk
   cli_install.py      cdk install-cli / uninstall-cli: the PATH on Windows, macOS and Linux
   fonts/              Inter (SIL Open Font License), used when SF Pro is not installed
-examples/             Test programs in C and C++, four of them draw .bmp images
+examples/             Small programs in C, C++ and D, five of them draw .bmp images
 docs/USER_GUIDE.md    Everything the apps do: options, run modes, samples, memory, shortcuts
 docs/ARCHITECTURE.md  How the code works, and how to add a run mode, a hint or an option
 docs/install/         Install guides with plain commands, one per system
 CHANGELOG.md          What changed in each version
 docs/banner.svg       Banner source (banner.png is rendered from it)
 tests/                Unit and off-screen GUI tests: python -m unittest discover tests
+tests/programs/       96 programs in C, C++ and D that the tests build and run
 .github/workflows/    CI on Windows, macOS and Linux
 ```
 

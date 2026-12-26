@@ -596,13 +596,14 @@ def tile(letters: str, category: str, size: int = 34) -> QLabel:
 FILE_BADGES = {
     "c": ("C", "#5c9ce6"),
     "cpp": ("C++", "#a77bf0"),
+    "d": ("D", "#e0604c"),
     "header": ("H", "#c08ee8"),
 }
 _icons: dict[tuple[str, bool], QIcon] = {}
 
 
 def file_icon(kind: str, runnable: bool = False) -> QIcon:
-    """Icon for an explorer row: a coloured badge for C, C++ and headers, a folder or a
+    """Icon for an explorer row: a coloured badge for C, C++, D and headers, a folder or a
     plain page otherwise. Files that define main() get a green dot in the corner."""
     key = (kind, runnable)
     if key in _icons:
@@ -1454,6 +1455,7 @@ class SwitchRow(QWidget):
             text.addWidget(self.detail)
         lay.addLayout(text, 1)
         lay.addWidget(self.box, 0, Qt.AlignmentFlag.AlignVCenter)
+        self._tip = tip
         if tip:
             self.setToolTip(tip)
 
@@ -1462,14 +1464,12 @@ class SwitchRow(QWidget):
             self.box.toggle()
         super().mouseReleaseEvent(event)
 
-    def set_enabled(self, on: bool, why: str = "") -> None:
-        self.box.setEnabled(on)
-        self.label.setEnabled(on)
-        if why:
-            if self.detail is None:
-                self.detail = label("", "rowdetail", wrap=True)
-                self._text.addWidget(self.detail)
-            self.detail.setText(why)
+    def set_available(self, why_not: str = "") -> None:
+        """Grey the switch out, with the reason as its tooltip, or ("") make it work again.
+        Its on/off state is kept: it only waits for a language that has this option."""
+        self.box.setEnabled(not why_not)
+        self.label.setEnabled(not why_not)
+        self.setToolTip(why_not or self._tip)
 
 
 class FieldRow(QWidget):

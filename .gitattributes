@@ -1,4 +1,3 @@
-# Line endings: every text file is stored with LF; Git converts on checkout.
 * text=auto
 
 *.bat     text eol=crlf
@@ -7,19 +6,19 @@
 *.sh      text eol=lf
 *.command text eol=lf
 
-# GitHub language statistics
-# GitHub treats folders named examples/ as documentation and skips them.
-# Force the example programs to count, with an explicit language per file.
+
 examples/c/*.c     linguist-language=C   linguist-documentation=false linguist-vendored=false
 examples/cpp/*.cpp linguist-language=C++ linguist-documentation=false linguist-vendored=false
+examples/d/*.d     linguist-language=D   linguist-documentation=false linguist-vendored=false
 *.c   linguist-detectable=true
 *.cpp linguist-detectable=true
+*.d   linguist-detectable=true linguist-language=D
 
-# .command files (macOS launchers) are shell scripts, but GitHub does not recognise the extension.
+*.in linguist-language=C++  linguist-documentation=false linguist-vendored=false
+*.out linguist-language=C++ linguist-documentation=false linguist-vendored=false
+
 *.command linguist-language=Shell
 
-# Optional: also count Markdown. Remove the # on the next line if you want it in the bar.
-# *.md linguist-detectable=true
-# Windows command scripts need CRLF; the cdk shell script must keep LF.
+
 *.cmd     text eol=crlf
 cdk       text eol=lf

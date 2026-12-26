@@ -1,4 +1,5 @@
-"""Builds the GCC command line used by the launcher. Pure logic, easy to test."""
+"""Builds the compiler command line used by the launcher: GCC for C and C++, and for D whichever
+of GDC, LDC or DMD is installed (see dlang.py). Pure logic, easy to test."""
 
 from __future__ import annotations
 
@@ -12,30 +13,20 @@ import threading
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from . import system
+from . import dlang, languages, system
+from .languages import LANGUAGES
 
-C_STANDARDS = ["c89", "c99", "c11", "c17", "c23"]
-CPP_STANDARDS = ["c++98", "c++11", "c++14", "c++17", "c++20", "c++23", "c++26"]
-STANDARDS = {"c": C_STANDARDS, "cpp": CPP_STANDARDS}
-DEFAULT_STANDARD = {"c": "c17", "cpp": "c++20"}
-
-C_EXTENSIONS = {".c"}
-CPP_EXTENSIONS = {".cpp", ".cc", ".cxx", ".c++", ".cp"}
+STANDARDS = {key: list(lang.standards) for key, lang in LANGUAGES.items()}
+DEFAULT_STANDARD = {key: lang.default_standard for key, lang in LANGUAGES.items()}
 OPTIMISATIONS = ["-O0", "-Og", "-O2", "-O3"]
 
 
-def detect_language(path: str | Path) -> str | None:
-    ext = Path(path).suffix.lower()
-    if ext in C_EXTENSIONS:
-        return "c"
-    if ext in CPP_EXTENSIONS:
-        return "cpp"
-    return None
+detect_language = languages.detect
 
 
 @dataclass
 class BuildOptions:
-    language: str = "cpp"          # "c" or "cpp"
+    language: str = "cpp"          # a key of languages.LANGUAGES: "c", "cpp" or "d"
     standard: str = "c++20"
     optimisation: str = "-O0"
     warnings: bool = True
@@ -86,7 +77,7 @@ def std_flag(opts: BuildOptions) -> str:
 
 
 def compiler_name(language: str) -> str:
-    return "gcc" if language == "c" else "g++"
+    return {"c": "gcc", "cpp": "g++"}.get(language) or dlang.default_name()
 
 
 def _versioned_gcc(name: str, folders: list[Path]) -> str | None:
@@ -104,6 +95,8 @@ def _versioned_gcc(name: str, folders: list[Path]) -> str | None:
 
 
 def find_compiler(language: str) -> str | None:
+    if language == "d":
+        return dlang.find_compiler()
     name = compiler_name(language)
     if system.IS_MAC:
         found = _versioned_gcc(name, system.extra_bin_dirs())
@@ -117,6 +110,11 @@ class CompilerInfo:
     path: str | None
     version: str | None
     is_clang: bool        # True when "gcc" is really Clang (the macOS default)
+    name: str = "GCC"     # "GCC", or "GDC", "LDC", "DMD" for D
+
+    def title(self) -> str:
+        """'GCC 15.2.0', 'DMD 2.114.0'."""
+        return f"{self.name} {self.version or ''}".strip()
 
 
 def compiler_info(language: str = "cpp") -> CompilerInfo:
@@ -125,10 +123,18 @@ def compiler_info(language: str = "cpp") -> CompilerInfo:
         return CompilerInfo(None, None, False)
     env = system.toolchain_env()
     _, banner = system.run_capture([exe, "--version"], env=env)
+    if language == "d" and dlang.family(exe) != dlang.GDC:
+        return CompilerInfo(exe, dlang.parse_version(banner), False, dlang.FAMILY_NAME[dlang.family(exe)])
     if "clang" in banner.lower():
         return CompilerInfo(exe, system.first_line(banner), True)
     rc, out = system.run_capture([exe, "-dumpfullversion"], env=env)
-    return CompilerInfo(exe, out.strip() if rc == 0 else None, False)
+    return CompilerInfo(exe, out.strip() if rc == 0 else None, False, "GDC" if language == "d" else "GCC")
+
+
+def missing_compiler(language: str) -> str:
+    """What to say when `language` has no compiler: its name and the pack that installs it."""
+    what = "no D compiler (gdc, ldc2 or dmd)" if language == "d" else compiler_name(language)
+    return f"{what} not found. Install the {LANGUAGES[language].pack} in the setup app."
 
 
 def compiler_version(language: str = "cpp") -> str | None:
@@ -147,8 +153,7 @@ def collect_sources(main: Path, whole_folder: bool) -> list[Path]:
     """The file itself, or every source file of the same language in its folder."""
     if not whole_folder:
         return [main]
-    lang = detect_language(main)
-    exts = C_EXTENSIONS if lang == "c" else CPP_EXTENSIONS
+    exts = LANGUAGES[detect_language(main) or "cpp"].extensions
     files = sorted(p for p in main.parent.iterdir() if p.is_file() and p.suffix.lower() in exts)
     return files or [main]
 
@@ -164,7 +169,7 @@ _QUOTED_INCLUDE = re.compile(r'^\s*#\s*include\s*"([^"]+)"', re.M)
 _SKIP_DIRS = {"build", "dist", ".git", ".svn", ".vs", ".vscode", ".idea", "node_modules", "__pycache__",
               ".cache", "out", "cmake-build-debug", "cmake-build-release", "venv", ".venv"}
 _PROJECT_MARKERS = ("CMakeLists.txt", ".git", "Makefile", "meson.build", ".clangd", "compile_flags.txt")
-_HEADER_EXTENSIONS = {".h", ".hh", ".hpp", ".hxx", ".h++", ".inl", ".ipp", ".tpp", ".inc"}
+_HEADER_EXTENSIONS = languages.HEADER_EXTENSIONS - set(languages.D.headers) | {".inc"}
 
 
 def _quoted_includes(path: Path) -> list[str]:
@@ -288,6 +293,15 @@ def find_include_dirs_uncached(sources: list[Path], levels: int = 2) -> list[Pat
 def include_flags(opts: BuildOptions) -> list[str]:
     return [f"-I{d}" for d in opts.include_dirs]
 
+
+def find_d_modules(sources: list[Path], levels: int = 2) -> tuple[list[Path], list[Path]]:
+    """(files, folders): the D modules of the project that `sources` import. They are found the
+    way headers are: around the first source, up to the project root."""
+    if not sources:
+        return [], []
+    return dlang.local_modules(sources, _search_roots(Path(sources[0]).resolve().parent, levels))
+
+
 def output_path(main: Path) -> Path:
     suffix = ".exe" if system.IS_WINDOWS else ""
     return main.parent / "build" / (main.stem + suffix)
@@ -307,6 +321,35 @@ def sanitizers_supported() -> bool:
     return not system.IS_WINDOWS
 
 
+def option_problems(language: str, compiler: str | None = None) -> dict[str, str]:
+    """The switches that do nothing for `language` here, and why: {"gnu": "D has no ..."}.
+    The launcher greys them out; effective_options drops them."""
+    out: dict[str, str] = {}
+    if not sanitizers_supported():
+        out["sanitize"] = ("Not available on Windows." if language == "d" else
+                           "Not available with MinGW GCC on Windows: use 'Stop on undefined behaviour'.")
+    if system.IS_MAC:
+        out["static"] = "macOS does not allow fully static programs."
+    if language == "d":
+        out["gnu"] = "D has no GNU variant."
+        out["ub_trap"] = "Not needed: D checks array bounds itself, and its integers wrap by definition."
+        family = dlang.family(compiler or dlang.default_name())
+        if family == dlang.DMD:
+            out["sanitize"] = "DMD has no AddressSanitizer. D checks array bounds itself."
+        elif family == dlang.GDC:
+            # Checked with GDC 15: D's runtime fails a check of AddressSanitizer's when any program
+            # ends (and, unless globals are left out, crashes before main).
+            out["sanitize"] = "D's runtime does not work with GDC's AddressSanitizer. D checks array bounds itself."
+        if system.IS_WINDOWS:
+            out["static"] = "D's library is always inside the executable on Windows."
+    return out
+
+
+def effective_options(opts: BuildOptions, compiler: str | None = None) -> BuildOptions:
+    """`opts` without the switches that mean nothing for its language and compiler."""
+    return replace(opts, **{key: False for key in option_problems(opts.language, compiler)})
+
+
 def sanitizer_env(base: dict | None = None) -> dict:
     """Environment for a sanitized program: stop at the first error, print readable reports.
     detect_leaks is off on macOS, where LeakSanitizer is not supported by GCC."""
@@ -318,6 +361,9 @@ def sanitizer_env(base: dict | None = None) -> dict:
 
 
 def build_command(compiler: str, sources: list[Path], output: Path, opts: BuildOptions) -> list[str]:
+    if opts.language == "d":
+        return dlang.build_command(compiler, sources, output, effective_options(opts, compiler),
+                                   split_flags(opts.extra_flags))
     cmd = [compiler, std_flag(opts), opts.optimisation]
     if opts.debug:
         cmd.append("-g")
@@ -355,7 +401,7 @@ def build_command(compiler: str, sources: list[Path], output: Path, opts: BuildO
 # ------------------------------------------------------------------ rebuild check
 # After a build, the launcher writes build/<name>.stamp.json with the exact command
 # line, the compiler version and every header the sources include. The next run
-# rebuilds when any of these changed, not only when a .c/.cpp file is newer.
+# rebuilds when any of these changed, not only when a source file is newer.
 
 def stamp_path(output: Path) -> Path:
     return output.parent / (output.name + ".stamp.json")
@@ -459,10 +505,10 @@ RUN_MODES = [
     ("here", "Run here", "Run",
      "Builds if needed and runs in the Output panel. The Input box is sent to stdin."),
     ("terminal", "Run in a terminal", "Run",
-     "Runs in its own terminal window. Use it for programs that ask for input as they go (scanf, std::cin)."),
+     "Runs in its own terminal window. Use it for programs that ask for input as they go (scanf, std::cin, readln)."),
     ("exe", "Make a standalone executable", "Make exe",
      "Builds an optimised, stripped executable into dist/, without running it. "
-     "Statically linked, so it runs on another computer without GCC."),
+     "Statically linked, so it runs on another computer without the compiler."),
     ("exe_run", "Make a standalone executable and run it", "Make exe and run",
      "Builds the standalone executable into dist/, then starts it in a terminal on its own, "
      "outside the DevKit, the way someone double-clicking it would."),
@@ -495,7 +541,7 @@ MODE_HELP = {m[0]: m[3] for m in RUN_MODES}
 # One line under the menu; MODE_HELP is the tooltip.
 MODE_SHORT = {
     "here": "Output panel; the Input box goes to stdin.",
-    "terminal": "Its own window, for scanf / std::cin as it goes.",
+    "terminal": "Its own window, for input typed as it goes.",
     "exe": "Optimised, static, into dist/. Nothing runs.",
     "exe_run": "Into dist/, then started on its own.",
     "tests": "Every <name>.in / .out sample, with a verdict.",
@@ -516,6 +562,20 @@ def standalone_options(opts: BuildOptions) -> BuildOptions:
                    static=not system.IS_MAC, static_runtime=system.IS_MAC, strip=True)
 
 
+def standalone_note(language: str) -> str:
+    """What to say about a standalone executable once it is made."""
+    if system.IS_MAC:
+        return ("note: macOS does not allow fully static programs; the compiler's own libraries are linked in, "
+                "the system libraries come from macOS itself.")
+    if language == "d" and system.IS_WINDOWS:
+        return ("D's library is linked in: it runs on another Windows PC without a D compiler. It may need "
+                "Microsoft's Visual C++ runtime (vcruntime140.dll), which most PCs already have.")
+    if language == "d":
+        return ("D's library is linked in: it runs on another computer with the same system (and a C library "
+                "at least as recent), without a D compiler.")
+    return "It is statically linked: it runs on another computer with the same system, without GCC."
+
+
 def standalone_path(main: Path) -> Path:
     suffix = ".exe" if system.IS_WINDOWS else ""
     return main.parent / "dist" / (main.stem + suffix)
@@ -529,6 +589,29 @@ def debug_options(opts: BuildOptions) -> BuildOptions:
 def debug_path(main: Path) -> Path:
     suffix = ".exe" if system.IS_WINDOWS else ""
     return main.parent / "build" / (main.stem + "-debug" + suffix)
+
+
+def is_dmd(language: str, compiler: str) -> bool:
+    return language == "d" and dlang.family(compiler) == dlang.DMD
+
+
+def mode_problem(mode: str, language: str, compiler: str) -> str | None:
+    """Why a run mode cannot work with this language and compiler, or None when it can."""
+    if language != "d":
+        return None
+    name = dlang.FAMILY_NAME[dlang.family(compiler)]
+    if mode == "vec" and dlang.family(compiler) != dlang.GDC:
+        return f"the vectorisation report comes from GCC, and D is compiled with {name} here. Install GDC to get it."
+    if mode == "debug" and system.IS_WINDOWS:
+        return (f"{name} writes debug data in Microsoft's format (PDB) on Windows, which GDB cannot read. "
+                f"Open the project in VS Code with the C/C++ extension (debugger type cppvsdbg) instead.")
+    return None
+
+
+def debugger_tip(language: str) -> str:
+    """The first commands to try once the debugger is open."""
+    start = "break _Dmain" if language == "d" else "break main"
+    return f"Try: {start}, run, next, print <variable>, continue, quit."
 
 
 def assembly_options(opts: BuildOptions) -> BuildOptions:
@@ -550,6 +633,8 @@ def assembly_command(compiler: str, source: Path, output: Path, opts: BuildOptio
     """Compile one file to assembly: build_command's flags, then -S instead of linking."""
     cmd = build_command(compiler, [source], output, assembly_options(opts))
     cmd = [c for c in cmd if c not in ("-lm",)]
+    if is_dmd(opts.language, compiler) or opts.language == "d" and dlang.family(compiler) == dlang.LDC:
+        return cmd[:1] + dlang.assembly_flags(compiler) + cmd[1:]
     extra = ["-S", "-fno-asynchronous-unwind-tables"]
     if intel_syntax_ok():
         extra.append("-masm=intel")              # mov eax, 1  rather than  movl $1, %eax
@@ -562,10 +647,13 @@ def vectorise_options(opts: BuildOptions) -> BuildOptions:
                    werror=False, sanitize=False)
 
 
+def vectorise_path(source: Path) -> Path:
+    return source.parent / "build" / (source.stem + ".vec.o")
+
+
 def vectorise_command(compiler: str, source: Path, opts: BuildOptions) -> list[str]:
     """Compile (no link) with GCC's loop vectorisation report on stderr; the object is thrown away."""
-    obj = source.parent / "build" / (source.stem + ".vec.o")
-    cmd = build_command(compiler, [source], obj, vectorise_options(opts))
+    cmd = build_command(compiler, [source], vectorise_path(source), vectorise_options(opts))
     cmd = [c for c in cmd if c not in ("-lm",)]
     return cmd[:1] + ["-c", "-fopt-info-vec-optimized", "-fopt-info-vec-missed"] + cmd[1:]
 
@@ -641,7 +729,7 @@ def output_diff(actual: str, expected: str, limit: int = 6) -> list[str]:
 
 
 # --------------------------------------------------------- pasted input
-# Characters a web page or a PDF puts in copied text that scanf and cin do not take for spaces.
+# Characters a web page or a PDF puts in copied text that scanf, cin and readf do not take for spaces.
 _SPACES = dict.fromkeys(map(ord, "\u00a0\u2007\u202f\u2009\u2002\u2003\u2004\u2005\u2006\u2008\u200a\u3000"), " ")
 _INVISIBLE = dict.fromkeys(map(ord, "\ufeff\u200b\u200c\u200d\u2060\u00ad"), None)
 _LINE_BREAKS = {ord("\u2028"): "\n", ord("\u2029"): "\n", ord("\x85"): "\n"}
@@ -700,7 +788,9 @@ class FileIO:
 _COMMENT_OR_STRING = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'', re.S)
 
 
-def _strip_comments(code: str) -> str:
+def _strip_comments(code: str, language: str = "cpp") -> str:
+    if language == "d":
+        return dlang.strip_noise(code, keep_strings=True)
     return _COMMENT_OR_STRING.sub(lambda m: m.group(0) if m.group(0)[0] in "\"'" else " ", code)
 
 
@@ -754,9 +844,12 @@ _OUT_PATTERNS = [
     rf'\b(?:std\s*::\s*)?ofstream\s+\w+\s*[({{]\s*{_NAME}',
     rf'\bfopen\s*\(\s*{_NAME}\s*,\s*"[wa][^"]*"\s*\)',
 ]
+# D: stdin.reopen("paint.in", "r"), stdin = File("paint.in"), auto f = File("paint.out", "w")
+_D_IN_PATTERNS = [rf'\bstdin\s*\.\s*reopen\s*\(\s*{_NAME}', rf'\bFile\s*\(\s*{_NAME}\s*(?:,\s*"r[^"]*"\s*)?\)']
+_D_OUT_PATTERNS = [rf'\bstdout\s*\.\s*reopen\s*\(\s*{_NAME}', rf'\bFile\s*\(\s*{_NAME}\s*,\s*"[wa][^"]*"\s*\)']
 
 
-def detect_file_io(source: str, flags: str = "") -> FileIO:
+def detect_file_io(source: str, flags: str = "", language: str = "cpp") -> FileIO:
     """Which file the program reads instead of stdin, and which it writes instead of stdout.
 
     Finds freopen("x.in", "r", stdin), ifstream fin("x.in"), fopen("x.in", "r") and their
@@ -764,7 +857,7 @@ def detect_file_io(source: str, flags: str = "") -> FileIO:
     Commented-out lines, and lines inside #ifdef LOCAL when -DLOCAL is not among `flags`, do not
     count; inside #ifndef ONLINE_JUDGE they do (that macro is only defined on the judge)."""
     defines = set(re.findall(r"-D\s*(\w+)", flags))
-    code = _active_code(_strip_comments(source), defines)
+    code = _active_code(_strip_comments(source, language), defines)
 
     def first(patterns: list[str], kind: str) -> str | None:
         hits = []
@@ -777,22 +870,24 @@ def detect_file_io(source: str, flags: str = "") -> FileIO:
                     continue
                 hits.append((m.start(), name))
         return min(hits)[1] if hits else None
-    inp, out = first(_IN_PATTERNS, "in"), first(_OUT_PATTERNS, "out")
-    if not inp and not out and re.search(r'\+\s*"\.in"', code):
+    inp = first(_IN_PATTERNS + _D_IN_PATTERNS * (language == "d"), "in")
+    out = first(_OUT_PATTERNS + _D_OUT_PATTERNS * (language == "d"), "out")
+    if not inp and not out and re.search(r'[+~]\s*"\.in"', code):         # D joins strings with ~
         # setIO("paint"): a function builds the names. Take the string passed to a function that
         # takes a string, and that is called with a plain name.
         for m in re.finditer(r'\b(\w+)\s*\(\s*"([\w\-]+)"\s*\)', code):
             fn, stem = m.groups()
             if re.search(rf'\b{fn}\s*\(\s*(?:const\s+)?(?:std\s*::\s*)?(?:string|char\s*(?:const\s*)?\*)', code):
                 inp = f"{stem}.in"
-                out = f"{stem}.out" if re.search(r'\+\s*"\.out"', code) else None
+                out = f"{stem}.out" if re.search(r'[+~]\s*"\.out"', code) else None
                 break
     return FileIO(inp, out)
 
 
 def file_io_for(main: Path, flags: str = "") -> FileIO:
     try:
-        return detect_file_io(main.read_text(encoding="utf-8", errors="replace"), flags)
+        return detect_file_io(main.read_text(encoding="utf-8", errors="replace"), flags,
+                              detect_language(main) or "cpp")
     except OSError:
         return FileIO()
 
@@ -1036,6 +1131,11 @@ def format_seconds(t: float) -> str:
 
 # ------------------------------------------------------------- compare levels
 COMPARE_LEVELS = ["-O0", "-O2", "-O3"]
+
+
+def compare_levels(language: str, compiler: str) -> list[str]:
+    """The levels worth comparing. DMD only has "optimised or not", so -O3 would repeat -O2."""
+    return COMPARE_LEVELS[:2] if is_dmd(language, compiler) else COMPARE_LEVELS
 
 
 def compare_options(opts: BuildOptions, level: str) -> BuildOptions:

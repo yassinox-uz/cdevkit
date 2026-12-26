@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
     QProgressBar, QPushButton, QScrollArea, QSplitter, QStackedWidget, QVBoxLayout, QWidget,
 )
 
-from devkit import __version__, configure, system, toolchain
+from devkit import __version__, configure, languages, system, toolchain
 from devkit import qt as ui
 from devkit.installer import Installer
 from devkit.packs import ALL_COMPONENTS, PACKS, Component, Pack
@@ -28,13 +28,15 @@ HERE = Path(__file__).resolve().parent
 METHOD_LABEL = {"winget": "winget", "msys": "MSYS2", "brew": "Homebrew", "cask": "Homebrew",
                 "special": "macOS", "script": "repository", "vscode": "VS Code"}
 
-# (label, executable, args). "{gcc}" and "{g++}" are resolved by toolchain.find_compiler.
+# (label, executable, args). "{c}", "{cpp}" and "{d}" are resolved by toolchain.find_compiler.
 VERIFY_TOOLS = [
-    ("gcc", "{gcc}", ["--version"]),
-    ("g++", "{g++}", ["--version"]),
+    ("gcc", "{c}", ["--version"]),
+    ("g++", "{cpp}", ["--version"]),
+    ("D compiler", "{d}", ["--version"]),
     ("lldb" if system.IS_MAC else "gdb", "lldb" if system.IS_MAC else "gdb", ["--version"]),
     ("cmake", "cmake", ["--version"]),
     ("ninja", "ninja", ["--version"]),
+    ("dub", "dub", ["--version"]),
     ("make", "mingw32-make" if system.IS_WINDOWS else "make", ["--version"]),
     ("git", "git", ["--version"]),
     ("VS Code", "code", ["--version"]),
@@ -328,15 +330,16 @@ class SetupWindow(QMainWindow):
             self._action("Install GitHub CLI", lambda: self.install_one(ALL_COMPONENTS["gh"])),
         ))
 
-        p = self._section(body, "New project", "Creates a CMake project with VS Code build (Ctrl+Shift+B) and "
-                                               "debug (F5) already set up, plus .clang-format, .gitignore and git init.")
+        p = self._section(body, "New project", "Creates a project (CMake for C and C++, DUB for D) with VS Code "
+                                               "build (Ctrl+Shift+B) and debug (F5) already set up, plus .gitignore "
+                                               "and git init.")
         self.proj_dir = QLineEdit()
         self.proj_dir.setPlaceholderText("Choose a parent folder")
         self.proj_name = QLineEdit()
         self.proj_name.setPlaceholderText("my_project")
-        self.proj_lang = ui.Segmented(["C", "C++"], "C++")
+        self.proj_lang = ui.Segmented(list(languages.BY_LABEL), "C++")
         self.proj_std = ui.ComboBox()
-        self.proj_std.addItems(toolchain.CPP_STANDARDS)
+        self.proj_std.addItems(toolchain.STANDARDS["cpp"])
         self.proj_std.setCurrentText(toolchain.DEFAULT_STANDARD["cpp"])
         self.proj_lang.changed.connect(self._proj_lang_changed)
         self.proj_open = QCheckBox("Open in VS Code")
@@ -388,10 +391,11 @@ class SetupWindow(QMainWindow):
         self.tasks.run("Applying Git settings...", lambda: configure.apply_git_defaults(self.tasks.log))
 
     def _proj_lang_changed(self, value: str) -> None:
-        lang = "c" if value == "C" else "cpp"
+        lang = languages.BY_LABEL[value]
         self.proj_std.clear()
         self.proj_std.addItems(toolchain.STANDARDS[lang])
         self.proj_std.setCurrentText(toolchain.DEFAULT_STANDARD[lang])
+        self.proj_std.setEnabled(len(toolchain.STANDARDS[lang]) > 1)       # D is one language: no choice
 
     def pick_project_dir(self) -> None:
         folder = QFileDialog.getExistingDirectory(self, "Where should the project folder go?")
@@ -404,7 +408,7 @@ class SetupWindow(QMainWindow):
         if not parent or not Path(parent).is_dir():
             self.console.write("error: choose an existing parent folder first.")
             return
-        lang = "c" if self.proj_lang.value() == "C" else "cpp"
+        lang = languages.BY_LABEL[self.proj_lang.value()]
         std, open_it = self.proj_std.currentText(), self.proj_open.isChecked()
 
         def job():
@@ -445,8 +449,8 @@ class SetupWindow(QMainWindow):
             env = system.toolchain_env()
             results = {}
             for title, exe, args in VERIFY_TOOLS:
-                if exe in ("{gcc}", "{g++}"):
-                    path = toolchain.find_compiler("c" if exe == "{gcc}" else "cpp")
+                if exe.startswith("{"):
+                    path = toolchain.find_compiler(exe.strip("{}"))
                 elif exe == "code":
                     path = system.find_code_cli()
                 else:
@@ -487,6 +491,8 @@ class SetupWindow(QMainWindow):
             "c": ("test.c", '#include <stdio.h>\nint main(void){printf("C works (%ld)\\n", __STDC_VERSION__);return 0;}\n'),
             "cpp": ("test.cpp", '#include <iostream>\n#include <vector>\nint main(){std::vector<int> v{1,2,3};'
                                 'std::cout << "C++ works (" << __cplusplus << "), sum=" << v[0]+v[1]+v[2] << "\\n";}\n'),
+            "d": ("test.d", 'import std.stdio;\nvoid main(){int[] v=[1,2,3];int s;foreach(x;v)s+=x;'
+                            'writeln("D works (",__VERSION__,"), sum=",s);}\n'),
         }
 
         def job():
@@ -494,10 +500,13 @@ class SetupWindow(QMainWindow):
             with tempfile.TemporaryDirectory() as tmp:
                 for lang, (fname, code) in programs.items():
                     info = toolchain.compiler_info(lang)
+                    if lang == "d" and not info.path:          # optional: C and C++ work without it
+                        self.tasks.log("note: no D compiler, so D was not tested. The D language pack installs one.")
+                        continue
                     if info.is_clang:
                         self.tasks.log(f"warning: {info.path} is Clang, not GCC. Install GCC from the Classic pack.")
                     if not info.path:
-                        self.tasks.log(f"error: {toolchain.compiler_name(lang)} not found. Install the Classic pack.")
+                        self.tasks.log(f"error: {toolchain.missing_compiler(lang)}")
                         continue
                     src = Path(tmp) / fname
                     src.write_text(code, encoding="utf-8")
@@ -506,7 +515,7 @@ class SetupWindow(QMainWindow):
                     out.parent.mkdir(exist_ok=True)
                     if system.run_stream(toolchain.build_command(info.path, [src], out, opts), self.tasks.log, env=env) == 0:
                         rc = system.run_stream([out], self.tasks.log, env=env)
-                        self.tasks.log(f"✓ {lang.upper()} toolchain OK." if rc == 0 else f"error: test program failed ({rc}).")
+                        self.tasks.log(f"✓ {languages.LABELS[lang]} toolchain OK." if rc == 0 else f"error: test program failed ({rc}).")
         self.tasks.run("Compiling test programs...", job)
 
     # ------------------------------------------------------------ shared

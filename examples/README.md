@@ -2,7 +2,7 @@
 
 Small programs to check that the toolchain and the launcher work. Open any file in the launcher (`Ctrl+O`), pick the standard shown below and press `F5`.
 
-![The four images](../docs/examples.png)
+![Four of the images](../docs/examples.png)
 
 ## C
 
@@ -29,6 +29,22 @@ Small programs to check that the toolchain and the launcher work. Open any file 
 | `cpp/07_image_shapes.cpp` | C++17 | Drawing lines and circles pixel by pixel | `shapes.bmp` |
 | `cpp/08_max_subarray.cpp` | C++11 | **Test all samples**: three `.in` / `.out` pairs next to it | `✓ All 3 tests passed` |
 | `cpp/09_usaco_io.cpp` | C++11 | **USACO file input/output**: reads `09_usaco_io.in`, writes `09_usaco_io.out` | `── 09_usaco_io.out` then `3 2 2 2 2` |
+
+## D
+
+These need a D compiler: the **D language** pack in the setup app.
+
+| File | What it tests | You should see |
+|---|---|---|
+| `d/01_hello.d` | The compiler works; which one it is | `Hello from D!` |
+| `d/02_input_sum.d` | Program input, exceptions | type `4 8 15 16 23 42` in the Input box: `sum = 108`, `mean = 18` |
+| `d/03_ranges.d` | Ranges: `filter`, `map`, `sort`, `take` | `squares of even numbers: 4 16 36 64 100` |
+| `d/04_structs_classes.d` | Structs are copied, classes are shared; an interface; unit tests | `first.radius = 2` |
+| `d/05_image_plasma.d` | A loop on every core with `parallel` | `plasma.bmp` |
+| `d/06_test_cases.d` | **Several test cases**, the problem of `c/07_test_cases.c` | *Test all samples*: `✓ All 2 tests passed` |
+| `d/07_usaco_io.d` | **USACO file input/output**, the problem of `cpp/09_usaco_io.cpp` | `── 07_usaco_io.out` then `3 2 2 2 2` |
+
+More programs, with the same 20 problems solved in C, C++ and D, are in [tests/programs](../tests/programs/README.md).
 
 The images are saved as `.bmp` in the folder the program runs from. With the launcher, that is the folder of the source file. `.bmp` opens without extra software on Windows, macOS and Linux.
 

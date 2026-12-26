@@ -10,7 +10,9 @@ launcher_app.py        LauncherWindow + Explorer: options, editor, build, run mo
 devkit/
   system.py            OS layer: processes (run_stream, run_capture, kill_tree), PATH, terminals,
                        Settings (~/.cdevkit/<name>.json), wait_with_usage (exit code + peak memory)
-  toolchain.py         Pure logic: BuildOptions -> GCC command, standards, rebuild stamps, run modes,
+  languages.py         LANGUAGES: the table of C, C++ and D (extensions, standards, names, pack)
+  dlang.py             D only: finds gdc / ldc2 / dmd, writes their commands, reads modules and messages
+  toolchain.py         Pure logic: BuildOptions -> compiler command, standards, rebuild stamps, run modes,
                        samples and verdicts, compare table, memory helper build
   runner.c             devkit-run: starts a program and records its peak memory (Linux, macOS)
   hints.py             Plain-English hints: compiler messages, crashes, sanitizer reports, time-outs
@@ -24,7 +26,7 @@ devkit/
                        Console, CommandPalette), TaskRunner
   project.py           Folder scan for the explorer (which files define main())
   templates.py         New file templates
-  buildplan.py         Plan (one build fixed in advance), plan_for, record_build, options_from_settings:
+  buildplan.py         Plan (one build fixed in advance), plan_for, compile_plan, read_assembly, record_build, options_from_settings:
                        shared by the launcher and cdk, so both make the same command and reuse each
                        other's executables
   fuzzy.py             fuzzy_score (palette titles) and path_score (file names, word starts count most)
@@ -35,7 +37,7 @@ devkit/
   packs.py, installer.py, configure.py, vscode_settings.py, project_template.py   setup app
 ```
 
-Rule of thumb: **`toolchain.py`, `hints.py`, `codetools.py`, `signatures.py`, `project.py`, `buildplan.py`, `fuzzy.py`, `pick.py` and the `cli*.py` files never import Qt**, so they are tested
+Rule of thumb: **`languages.py`, `dlang.py`, `toolchain.py`, `hints.py`, `codetools.py`, `signatures.py`, `project.py`, `buildplan.py`, `fuzzy.py`, `pick.py` and the `cli*.py` files never import Qt**, so they are tested
 quickly and without a display (`tests/test_core.py`). Everything that draws lives in `qt.py`, `editor.py` and the
 two `*_app.py` files.
 
@@ -79,7 +81,7 @@ F5 ─► run(mode)
 `Plan` is built on the UI thread when the button is pressed, so choosing another file or option while a build
 runs cannot change what is being built.
 
-**Rebuild check.** After a build, `build/<name>.stamp.json` records the command line, the GCC version and every
+**Rebuild check.** After a build, `build/<name>.stamp.json` records the command line, the compiler version and every
 header the sources include (from `gcc -MM`). F5 rebuilds when any of them changed, not only when the `.c` file is
 newer.
 
@@ -105,6 +107,18 @@ answer back, which Check and Test all judge instead of stdout. The launcher (`_i
 **Samples** (`toolchain.find_samples`) are collected from the layouts listed in the user guide, keyed by the
 resolved path of the expected file so a pair is never counted twice. In a shared `tests/` folder, files named
 `<other program>-N.in` are left to that program.
+
+**D** follows the same path; four things differ, all in `dlang.py` and called from `toolchain` and `buildplan`:
+
+- *Three compilers.* `family()` tells GDC (GCC's flags) from LDC and DMD (their own). `option_problems` and
+  `mode_problem` say what a compiler cannot do; the launcher greys those switches out with the reason, and
+  `effective_options` drops them. `own_flags` translates extra flags written DMD's way.
+- *No headers.* An imported module must be compiled too, so `local_modules` follows the imports and `plan_for`
+  adds the files to the command. They are then in `Plan.sources`, which is what the rebuild check looks at.
+- *Messages.* `compile_plan` passes each line through `gcc_style`, so `a.d(2,5): Error: x` becomes
+  `a.d:2:5: error: x` and colours, underlines and double-clicks need no second version.
+- *Nothing is switched off for speed.* `-release` (no bounds checks) is never added: a program must not behave
+  differently because it was optimised.
 
 ## 4. Measuring peak memory
 
@@ -157,8 +171,9 @@ with an opacity effect (Qt allows one graphics effect per widget), faded with `Q
 
 `CodeEditor` is a `QPlainTextEdit`:
 
-- `CppHighlighter` colours a line with a few regular expressions, then a small scanner for strings and comments
-  (block state 1 = inside `/* */`).
+- `CodeHighlighter` colours a line with a few regular expressions, then a small scanner for strings and comments
+  (block state 1 = inside `/* */`, 2 = inside a D `` `raw string` ``, 10 + n = inside n nested `/+ +/`). Each
+  language has its words in `WORDS`.
 - The gutter is painted in `paint_gutter`; underlines are `ExtraSelection`s rebuilt on cursor moves.
 - **Completion** is a `QCompleter` in popup mode with an unsorted model: the file's own names first, then keywords
   and `LIBRARY_NAMES`. The word list is rebuilt only when `document().revision()` changed, and the word being
@@ -205,7 +220,7 @@ pours in or a 2 400-file folder is scanned.
 `_mode_changed` which rows it shows; give it an icon in `_palette_items`; add a test.
 
 **A hint.** Add `(regex, text)` to `hints.RULES` (compiler), `CRASH_HINTS` (exit descriptions) or
-`SANITIZER_RULES` (program output). The most specific pattern goes first. Add a case to `tests/test_core.py`.
+`RUNTIME_RULES` (program output: sanitizer reports, uncaught D exceptions). The most specific pattern goes first. Add a case to `tests/test_core.py`.
 
 **An option.** A field on `BuildOptions`, its flags in `build_command`, a `switch(...)` row in `_build_panel`
 (saved automatically under its key), the value in `options()`.
@@ -217,6 +232,13 @@ the same name are its overloads, in the order given.
 **A template.** An entry in `templates.TEMPLATES`. The test suite compiles every template with
 `-Wall -Wextra -Werror`.
 
+**A test program.** A file in `tests/programs/`: see its [README](../tests/programs/README.md).
+
+**A language.** An entry in `languages.LANGUAGES`: the launcher's switch, the mini card, the explorer, the Open
+dialog, tab completion and `cdk`'s file search follow. Then what is particular to it: its compiler
+(`toolchain.find_compiler`, `build_command`), words (`editor.WORDS`), a library table (`signatures.py`), a
+`<key>_hello` template and a pack. `tests/test_dlang.py` shows what to test.
+
 ## 9. Tests
 
 ```
@@ -226,8 +248,11 @@ QT_QPA_PLATFORM=offscreen python -m unittest discover tests     # PowerShell: $e
 | File | Covers |
 |---|---|
 | `test_core.py` | toolchain, hints, codetools, templates, samples, verdicts, the memory helper |
+| `test_dlang.py` | D: the commands for GDC, LDC and DMD, modules, messages, templates; builds through `cdk` |
+| `test_programs.py` | the 96 programs in `tests/programs`, in C, C++ and D |
+| `test_cli.py` | `cdk`: options, file picking, completion, a real build and run |
 | `test_gui.py` | the windows, drawn off screen: every run mode with the real GCC, the editor, the freeze tests |
 | `test_build.py`, `test_system.py`, `test_installer.py` | commands, PATH, processes, the packs |
 
-Tests that need GCC, AddressSanitizer or a POSIX system skip themselves when those are missing. CI runs everything
-on Windows, macOS and Linux.
+Tests that need GCC, a D compiler, AddressSanitizer or a POSIX system skip themselves when those are missing. CI runs everything
+on Windows (DMD), macOS (LDC) and Linux (GDC).

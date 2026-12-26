@@ -1,4 +1,4 @@
-"""The launcher's built-in code editor: C and C++ colouring, line numbers, error underlines.
+"""The launcher's built-in code editor: C, C++ and D colouring, line numbers, error underlines.
 
 It is deliberately small: enough to fix a line and press F5 without leaving the launcher.
 VS Code stays one click away for real projects.
@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from . import codetools, signatures
+from . import codetools, languages, signatures
 from . import qt as ui
 
 MAX_BYTES = 3_000_000          # bigger files open in VS Code instead
@@ -46,6 +46,29 @@ explicit export extern false final for friend goto if import inline module mutab
 not nullptr operator or override private protected public register reinterpret_cast requires return
 sizeof static static_assert static_cast struct switch template this thread_local throw true try typedef
 typeid typename union using virtual volatile while""".split()
+D_KEYWORDS = """abstract alias align asm assert auto body break case cast catch class const continue debug
+default delegate delete deprecated do else enum export extern false final finally for foreach
+foreach_reverse function goto if immutable import in inout interface invariant is lazy macro mixin module
+new nothrow null out override package pragma private protected public pure ref return scope shared static
+struct super switch synchronized template this throw true try typeid typeof union unittest version while
+with __gshared __traits __FILE__ __LINE__ __FUNCTION__ safe trusted system nogc property disable""".split()
+D_TYPES = """void bool byte ubyte short ushort int uint long ulong cent ucent float double real char wchar
+dchar string wstring dstring size_t ptrdiff_t Object Exception Error File Appender Array DList SList
+RedBlackTree BinaryHeap Tuple Nullable BigInt SysTime Duration StopWatch""".split()
+D_LIBRARY_NAMES = """std core stdio writeln write writef writefln readln readf stdin stdout stderr algorithm
+range array string conv format math container typecons random datetime file path exception traits
+functional numeric bigint ascii uni utf map filter reduce fold sum sort sorted each iota zip enumerate
+chain take drop takeWhile until chunks retro stride cycle repeat only array assocArray split splitter join
+joiner strip chomp startsWith endsWith canFind find count countUntil indexOf replace toLower toUpper to
+parse text octal length ptr dup idup keys values byKey byValue byKeyValue get require update remove
+reserve capacity front back popFront popBack empty save put appender insert insertBack minElement
+maxElement min max swap reverse uniq group chunkBy partition topN nextPermutation cartesianProduct
+binaryFun lowerBound upperBound equalRange contains gcd lcm abs sqrt pow floor ceil round hypot sin cos tan
+exp log log2 log10 isNaN enforce assertThrown tuple nullable uniform dice randomShuffle byLine byLineCopy
+byChunk readText exists stringof sizeof init mangleof max_exp epsilon infinity nan opBinary opUnary
+opEquals opCmp opIndex opAssign opCall opApply opDispatch toString toHash isIntegral isNumeric
+isInputRange isForwardRange isRandomAccessRange hasLength ElementType Unqual formattedRead
+setExtension buildPath baseName""".split()
 TYPES = """void char short int long float double signed unsigned bool wchar_t char8_t char16_t char32_t
 size_t ptrdiff_t int8_t int16_t int32_t int64_t uint8_t uint16_t uint32_t uint64_t FILE std string
 vector map set unordered_map unordered_set array pair tuple optional variant span string_view
@@ -64,9 +87,18 @@ ifstream ofstream stringstream istringstream ostringstream setprecision fixed io
 nullptr_t uint64_t int64_t size_t include define ifdef ifndef endif pragma once""".split()
 
 
-class CppHighlighter(QSyntaxHighlighter):
-    """Colours keywords, types, numbers, strings, comments and #lines. Block state 1 means
-    the line ends inside a /* comment */, so the next line starts inside it."""
+# language -> (keywords, types, library names)
+WORDS = {"c": (C_KEYWORDS, TYPES, LIBRARY_NAMES), "cpp": (CPP_KEYWORDS, TYPES, LIBRARY_NAMES),
+         "d": (D_KEYWORDS, D_TYPES, D_LIBRARY_NAMES)}
+
+
+class CodeHighlighter(QSyntaxHighlighter):
+    """Colours keywords, types, numbers, strings, comments and #lines in C, C++ and D.
+
+    The block state says how a line ends, so the next one starts right: 0 in code, 1 inside a
+    /* comment */, 2 inside a `raw string` of D, 10 + n inside n nested /+ comments +/ of D."""
+
+    IN_COMMENT, IN_RAW, NESTED = 1, 2, 10
 
     def __init__(self, document: QTextDocument, language: str = "cpp"):
         super().__init__(document)
@@ -83,14 +115,15 @@ class CppHighlighter(QSyntaxHighlighter):
             self.rehighlight()
 
     def _build_rules(self) -> None:
-        words = CPP_KEYWORDS if self.language == "cpp" else C_KEYWORDS
+        words, types, _ = WORDS[self.language]
         kw = QRegularExpression(r"\b(" + "|".join(sorted(set(words))) + r")\b")
-        ty = QRegularExpression(r"\b(" + "|".join(TYPES) + r")\b")
+        ty = QRegularExpression(r"\b(" + "|".join(types) + r")\b")
+        mark = "_" if self.language == "d" else "'"      # 1_000_000 in D, 1'000'000 in C++ and C23
         self._rules = [
             (QRegularExpression(r"\b[A-Za-z_]\w*(?=\s*\()"), "function"),
             (ty, "type"),
             (kw, "keyword"),
-            (QRegularExpression(r"\b(0[xX][0-9A-Fa-f']+|0[bB][01']+|\d[\d']*(\.\d*)?([eE][+-]?\d+)?)"
+            (QRegularExpression(rf"\b(0[xX][0-9A-Fa-f{mark}]+|0[bB][01{mark}]+|\d[\d{mark}]*(\.\d*)?([eE][+-]?\d+)?)"
                                 r"[uUlLfF]*\b"), "number"),
         ]
 
@@ -122,7 +155,12 @@ class CppHighlighter(QSyntaxHighlighter):
         # strings, chars and comments last: they win over everything above
         self.setCurrentBlockState(0)
         i, n = 0, len(text)
-        if self.previousBlockState() == 1:
+        is_d, before = self.language == "d", self.previousBlockState()
+        if is_d and before >= self.NESTED:
+            i = self._nested(text, 0, before - self.NESTED)
+        elif is_d and before == self.IN_RAW:
+            i = self._raw(text, 0, 0)
+        if before == self.IN_COMMENT:
             end = text.find("*/")
             if end < 0:
                 self.setFormat(0, n, self.formats["comment"])
@@ -132,7 +170,11 @@ class CppHighlighter(QSyntaxHighlighter):
             i = end + 2
         while i < n:
             c = text[i]
-            if c in "\"'":
+            if is_d and c == "`":
+                i = self._raw(text, i, i + 1)
+            elif is_d and text.startswith("/+", i):
+                i = self._nested(text, i, 0)
+            elif c in "\"'":
                 j = i + 1
                 while j < n and text[j] != c:
                     j += 2 if text[j] == "\\" else 1
@@ -151,6 +193,32 @@ class CppHighlighter(QSyntaxHighlighter):
                 i = end + 2
             else:
                 i += 1
+
+    def _raw(self, text: str, start: int, search: int) -> int:
+        """Colour D's `raw string` from `start`; returns where the code goes on."""
+        end = text.find("`", search)
+        stop = len(text) if end < 0 else end + 1
+        self.setFormat(start, stop - start, self.formats["string"])
+        if end < 0:
+            self.setCurrentBlockState(self.IN_RAW)
+        return stop
+
+    def _nested(self, text: str, start: int, depth: int) -> int:
+        """Colour D's /+ comment, which may hold others +/, from `start`."""
+        i = start
+        while i < len(text):
+            two = text[i:i + 2]
+            if two in ("/+", "+/"):
+                depth += 1 if two == "/+" else -1
+                i += 2
+                if depth == 0:
+                    break
+            else:
+                i += 1
+        self.setFormat(start, i - start, self.formats["comment"])
+        if depth:
+            self.setCurrentBlockState(self.NESTED + depth)
+        return i
 
 
 # ------------------------------------------------------------------ editor
@@ -217,8 +285,8 @@ class SignatureHelp(QFrame):
 
 
 class CodeEditor(QPlainTextEdit):
-    """A QPlainTextEdit that knows a little C/C++: auto-indent, Tab = 4 spaces, Ctrl+/ comments,
-    closing brackets, and red / orange underlines on the lines GCC complained about."""
+    """A QPlainTextEdit that knows a little C, C++ and D: auto-indent, Tab = 4 spaces, Ctrl+/ comments,
+    closing brackets, and red / orange underlines on the lines the compiler complained about."""
 
     save_requested = Signal()
 
@@ -233,7 +301,7 @@ class CodeEditor(QPlainTextEdit):
         self.diagnostics: list[codetools.Diagnostic] = []
         self._by_line: dict[int, codetools.Diagnostic] = {}
         self.gutter = _Gutter(self)
-        self.highlighter = CppHighlighter(self.document())
+        self.highlighter = CodeHighlighter(self.document())
         self.blockCountChanged.connect(self._update_margins)
         self.updateRequest.connect(self._update_gutter)
         self.cursorPositionChanged.connect(self._refresh_selections)
@@ -524,8 +592,7 @@ class CodeEditor(QPlainTextEdit):
         the text changed (document revision), and only for files under 400 KB."""
         rev = self.document().revision()
         if rev != self._words_rev:
-            builtin = set(CPP_KEYWORDS if self.highlighter.language == "cpp" else C_KEYWORDS)
-            builtin.update(TYPES, LIBRARY_NAMES)
+            builtin = set().union(*WORDS[self.highlighter.language])
             words: set[str] = set()
             if self.document().characterCount() < 400_000:
                 # Every name in the file except the one being typed (it would suggest itself).
@@ -602,7 +669,8 @@ class CodeEditor(QPlainTextEdit):
         rev = self.document().revision()
         if rev != self._sigs_rev:
             big = self.document().characterCount() > 400_000
-            self._file_sigs = [] if big else signatures.file_functions(self.toPlainText())
+            self._file_sigs = [] if big else signatures.file_functions(self.toPlainText(),
+                                                                              self.highlighter.language)
             self._sigs_rev = rev
         return self._file_sigs
 
@@ -614,7 +682,7 @@ class CodeEditor(QPlainTextEdit):
         cur.setPosition(pos, QTextCursor.MoveMode.KeepAnchor)
         before = cur.selectedText().replace("\u2029", "\n")
         call = signatures.call_at(before)
-        sigs = signatures.signatures_for(call[0], self.file_signatures()) if call else []
+        sigs = signatures.signatures_for(call[0], self.file_signatures(), self.highlighter.language) if call else []
         if not sigs:
             self.sig_help.hide()
             return False
@@ -882,7 +950,9 @@ class EditorPanel(QFrame):
         self._newline = "\r\n" if b"\r\n" in raw else "\n"
         text = text.replace("\r\n", "\n")
         self._disk_text = text
-        self.editor.highlighter.set_language("c" if path.suffix.lower() in (".c", ".h") else "cpp")
+        suffix = path.suffix.lower()
+        self.editor.highlighter.set_language(next(
+            (key for key, lang in languages.LANGUAGES.items() if suffix in lang.extensions + lang.headers), "cpp"))
         self.editor.setPlainText(text)
         self.editor.document().setModified(False)
         self.editor.setReadOnly(False)
@@ -1058,8 +1128,9 @@ class EditorPanel(QFrame):
         if cur.hasSelection():
             n = abs(cur.selectionEnd() - cur.selectionStart())
             parts.append(f"{n} selected")
-        parts += ["C" if self.editor.highlighter.language == "c" and self.path.suffix.lower() == ".c" else
-                  "C header" if self.path.suffix.lower() in (".h", ".hpp", ".hh", ".hxx") else "C++",
+        label = languages.LABELS[self.editor.highlighter.language]
+        is_header = self.path.suffix.lower() in languages.HEADER_EXTENSIONS
+        parts += [f"{label} header" if is_header else label,
                   "CRLF" if self._newline == "\r\n" else "LF", "Spaces: 4", "UTF-8"]
         self.status_line.setText("   ·   ".join(parts))
 

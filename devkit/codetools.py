@@ -261,7 +261,9 @@ def vectorisation_report(lines: list[str], source: Path, cwd: Path | None = None
         if not m or not _same_file(m.group("file"), source, cwd):
             continue
         n, msg = int(m.group("line")), m.group("msg")
-        code = src[n - 1].strip() if 0 < n <= len(src) else ""
+        if n == 0:                                 # GDC: a loop of its own, such as an array's set-up
+            continue
+        code = src[n - 1].strip() if n <= len(src) else ""
         if m.group("kind") == "optimized" and "vectorized" in msg:
             width = re.search(r"using (\d+ byte vectors)", msg)
             detail = width.group(1) if width else "vectorised"

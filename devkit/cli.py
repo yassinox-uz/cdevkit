@@ -26,8 +26,9 @@ import time
 from dataclasses import replace
 from pathlib import Path
 
-from . import __version__, codetools, fuzzy, hints, pick, system, templates, toolchain
-from .buildplan import Plan, options_from_settings, plan_for, record_build
+from . import __version__, codetools, fuzzy, hints, languages, pick, system, templates, toolchain
+from .buildplan import Plan, options_from_settings, plan_for, read_assembly, record_build
+from .buildplan import compile_plan as run_compiler
 
 PROG = "cdk"
 
@@ -113,6 +114,10 @@ class CliError(Exception):
 # ------------------------------------------------------------------ options
 def parse_standard(text: str, language: str) -> tuple[str, bool]:
     """(standard, gnu) from what was typed: 17, c++17, gnu++17, c11, 2b... for `language`."""
+    if language == "d":
+        if text.strip().lower() in ("d", "d2", "2"):
+            return "d2", False
+        raise CliError("D has no -s: its version is the compiler's. See yours with:  cdk doctor")
     t = text.strip().lower()
     gnu = t.startswith("gnu")
     if gnu:
@@ -127,7 +132,7 @@ def parse_standard(text: str, language: str) -> tuple[str, bool]:
         std = {d: s for s, _, d in toolchain._DRAFT_NAMES}.get(std, std)
     if std not in toolchain.STANDARDS[language]:
         known = ", ".join(s.replace("c++", "").replace("c", "") for s in toolchain.STANDARDS[language])
-        raise CliError(f"unknown {'C++' if language == 'cpp' else 'C'} standard '{text}'. Try one of: {known}")
+        raise CliError(f"unknown {languages.LABELS[language]} standard '{text}'. Try one of: {known}")
     return std, gnu
 
 
@@ -139,12 +144,11 @@ class Context:
         self.file = file
         lang = toolchain.detect_language(file)
         if lang is None:
-            raise CliError(f"{file.name} is not a .c or .cpp file.")
+            raise CliError(f"{file.name} is not a {languages.extension_list()} file.")
         self.lang = lang
         compiler = toolchain.find_compiler(lang)
         if not compiler:
-            raise CliError(f"{toolchain.compiler_name(lang)} not found. Install the Classic pack with the setup "
-                           f"app, then check with:  {PROG} doctor", 1)
+            raise CliError(f"{toolchain.missing_compiler(lang)} Then check with:  {PROG} doctor", 1)
         info = toolchain.compiler_info(lang)
         if info.is_clang:
             note(f"note: {compiler} is Apple Clang, not GCC. Install GCC from the setup app's Classic pack.")
@@ -162,9 +166,10 @@ class Context:
                 raise CliError(f"unknown optimisation level {args.opt}. Use one of: 0, g, 2, 3 (as in -O2).")
             opts.optimisation = level
         if getattr(args, "san", None) is not None:
-            if args.san and not toolchain.sanitizers_supported():
-                note("note: memory checks need AddressSanitizer, which MinGW GCC on Windows does not have.")
-            opts.sanitize = bool(args.san) and toolchain.sanitizers_supported()
+            why = toolchain.option_problems(lang, compiler).get("sanitize")
+            if args.san and why:
+                note(f"note: no memory checks. {why}")
+            opts.sanitize = bool(args.san) and not why
         if getattr(args, "flags", None) is not None:
             opts.extra_flags = args.flags
         self.opts = opts
@@ -175,6 +180,9 @@ class Context:
         return toolchain.collect_sources(self.file, self.whole)
 
     def plan(self, mode: str = "here") -> Plan:
+        problem = toolchain.mode_problem(mode, self.lang, self.compiler)
+        if problem:
+            raise CliError(problem, 1)
         return plan_for(self.file, mode, self.compiler, self.sources(), self.opts)
 
     def env(self, plan: Plan | None = None) -> dict:
@@ -183,22 +191,16 @@ class Context:
 
 # ------------------------------------------------------------------ building
 def compile_plan(ctx: Context, plan: Plan, quiet: bool = False) -> bool:
-    """Run GCC for `plan`, its messages coloured, with plain-English hints when it fails."""
-    plan.out.parent.mkdir(parents=True, exist_ok=True)
+    """Run the compiler for `plan`, its messages coloured, with plain-English hints when it fails."""
     if getattr(ctx.args, "verbose", False):
         note("$ " + system.format_cmd(plan.cmd))
     elif not quiet:
         extra = ""
         if plan.opts.include_dirs:
-            extra = ", headers from " + ", ".join(_rel(Path(d), plan.cwd) for d in plan.opts.include_dirs)
+            extra = f", {'modules' if plan.opts.language == 'd' else 'headers'} from " + ", ".join(_rel(Path(d), plan.cwd) for d in plan.opts.include_dirs)
         note(f"Building {plan.file.name}  ({plan.opts.standard}, {plan.opts.optimisation}{extra})")
-    seen: list[str] = []
-
-    def log(line: str) -> None:
-        seen.append(line)
-        gcc_line(line)
     start = time.perf_counter()
-    rc = system.run_stream(plan.cmd, log, env=system.toolchain_env(), cwd=plan.cwd, echo=False)
+    rc, seen = run_compiler(plan, gcc_line)
     took = time.perf_counter() - start
     if rc == 0:
         record_build(plan, ctx.version)
@@ -496,12 +498,12 @@ CMD_MODES = {"run": "here", "exe": "exe", "debug": "debug", "asm": "asm", "vec":
 
 
 def cmd_cmd(args: argparse.Namespace) -> int:
-    """The GCC command cdk (and F5 in the launcher) would run, on stdout, ready to paste."""
+    """The compiler command cdk (and F5 in the launcher) would run, on stdout, ready to paste."""
     ctx = context(args)
     plan = ctx.plan(CMD_MODES[args.mode])
     print(system.format_cmd(plan.cmd))
     if plan.opts.include_dirs:
-        note("-I added for headers found in: " + ", ".join(_rel(Path(d), plan.cwd) for d in plan.opts.include_dirs))
+        note(f"-I added for {'modules' if plan.opts.language == 'd' else 'headers'} found in: " + ", ".join(_rel(Path(d), plan.cwd) for d in plan.opts.include_dirs))
     note(f"(run it from {plan.cwd})")
     return 0
 
@@ -527,10 +529,7 @@ def cmd_exe(args: argparse.Namespace) -> int:
         return 1
     size = plan.out.stat().st_size / 1024 if plan.out.exists() else 0
     ok(f"Standalone executable: {plan.out}  ({size:,.0f} KB)")
-    if system.IS_MAC:
-        note("note: macOS does not allow fully static programs; the GCC runtime is linked in.")
-    else:
-        note("It is statically linked: it runs on another computer with the same system, without GCC.")
+    note(toolchain.standalone_note(plan.opts.language))
     return 0
 
 
@@ -588,7 +587,7 @@ def judge(ctx: Context, plan: Plan, args: argparse.Namespace) -> tuple[int, int]
                     say(f"        │ {out_line[:200]}", Style.DIM)
             if ctx.hints:
                 extra = ([hints.TIME_LIMIT_HINT] if code == "TLE" else
-                         hints.sanitizer_hints(res.output.splitlines(), 1) or
+                         hints.runtime_hints(res.output.splitlines(), 1) or
                          ([hints.crash_hint(why)] if code == "RE" and hints.crash_hint(why) else []))
                 for h in extra:
                     say(f"        hint: {h}", Style.YELLOW)
@@ -641,14 +640,15 @@ def cmd_compare(args: argparse.Namespace) -> int:
     data = input_bytes(stdin)
     _, folder = io_folder(ctx, plan, stdin)
     rows: list[tuple[str, list[float], int]] = []
-    for level in toolchain.COMPARE_LEVELS:
+    levels = toolchain.compare_levels(ctx.lang, ctx.compiler)
+    for level in levels:
         opts = toolchain.compare_options(plan.opts, level)
         out = toolchain.compare_path(plan.file, level)
         sub = Plan(toolchain.build_command(plan.cmd[0], plan.sources, out, opts), out, plan.sources, opts, plan.file)
         say(f"── {level} ──────────────────────────", Style.BOLD)
         if not ensure_built(ctx, sub, quiet=True):
             rows.append((level, [], 0))
-            if level == toolchain.COMPARE_LEVELS[0]:
+            if level == levels[0]:
                 return 1                                  # it does not compile: the errors are above
             continue
         times: list[float] = []
@@ -683,16 +683,9 @@ def cmd_asm(args: argparse.Namespace) -> int:
     if not compile_plan(ctx, plan, quiet=True):
         return 1
     try:
-        text = plan.out.read_text(encoding="utf-8", errors="replace")
+        lines = read_assembly(plan)
     except OSError as exc:
         raise CliError(f"cannot read {plan.out.name}: {exc}", 1) from None
-    filt = system.find_tool("c++filt")
-    if filt and plan.opts.language == "cpp":
-        rc, demangled = system.run_capture([filt], env=system.toolchain_env(), cwd=plan.cwd, timeout=30,
-                                           input_text=text)
-        if rc == 0 and demangled.strip():
-            text = demangled
-    lines = codetools.clean_assembly(text, plan.file)
     for ln in lines:                                   # stdout: `cdk asm x.cpp | less` works
         print(ln)
     sys.stdout.flush()
@@ -708,9 +701,7 @@ def cmd_vec(args: argparse.Namespace) -> int:
     plan = ctx.plan("vec")
     if plan.opts.optimisation != ctx.opts.optimisation:
         note(f"note: using {plan.opts.optimisation}: GCC vectorises loops from -O3 (and only a few at -O2).")
-    seen: list[str] = []
-    plan.out.parent.mkdir(parents=True, exist_ok=True)
-    rc = system.run_stream(plan.cmd, seen.append, env=system.toolchain_env(), cwd=plan.cwd, echo=False)
+    rc, seen = run_compiler(plan, lambda _line: None)
     if rc != 0:
         for ln in seen:
             gcc_line(ln)
@@ -743,7 +734,7 @@ def cmd_debug(args: argparse.Namespace) -> int:
     plan = ctx.plan("debug")
     if not ensure_built(ctx, plan):
         return 1
-    note(f"Starting {Path(debugger).name}. Try: break main, run, next, print <variable>, continue, quit.")
+    note(f"Starting {Path(debugger).name}. {toolchain.debugger_tip(ctx.lang)}")
     proc = subprocess.Popen(toolchain.debugger_command(debugger, plan.out, args.program_args),
                             cwd=plan.cwd, env=system.toolchain_env())
     old = signal.signal(signal.SIGINT, signal.SIG_IGN)   # after the start: Ctrl+C belongs to the debugger
@@ -757,7 +748,7 @@ def cmd_list(args: argparse.Namespace) -> int:
     root = Path(args.folder or ".").resolve()
     files = pick.runnable_files(root)
     if not files:
-        say(f"No C or C++ file with a main() in {root}.")
+        say(f"No {languages.names()} file with a main() in {root}.")
         return 1
     last = pick.last_file(root)
     for p in files:
@@ -774,8 +765,7 @@ def cmd_new(args: argparse.Namespace) -> int:
         return 0 if args.list else 2
     key = args.template
     if not key:
-        lang = "c" if args.name.lower().endswith(".c") else "cpp"
-        key = "c_hello" if lang == "c" else "cpp_hello"
+        key = f"{languages.detect(args.name) or 'cpp'}_hello"
     if key not in templates.BY_KEY:
         raise CliError(f"no template '{key}'. See:  {PROG} new --list")
     try:
@@ -876,16 +866,18 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         say(f"{Style.paint(mark, colour)} {label:<14}{value}")
 
     say(f"cdk {__version__}  ·  {system.PLATFORM_NAME}  ·  Python {sys.version.split()[0]}", Style.BOLD)
-    for lang in ("c", "cpp"):
+    for lang in languages.LANGUAGES:
         info = toolchain.compiler_info(lang)
-        name = toolchain.compiler_name(lang)
-        if not info.path:
+        name = "D compiler" if lang == "d" else toolchain.compiler_name(lang)
+        if not info.path and lang == "d":                    # optional: C and C++ work without it
+            row(name, f"not found (only needed for D files: the {languages.LANGUAGES[lang].pack} installs it)", "warn")
+        elif not info.path:
             row(name, "not found: install the Classic pack in the setup app", "bad")
             problems += 1
         elif info.is_clang:
             row(name, f"{info.path} is Apple Clang, not GCC: install GCC from the Classic pack", "warn")
         else:
-            row(name, f"GCC {info.version}  ({info.path})")
+            row(name, f"{info.title()}  ({info.path})")
     dbg = toolchain.find_debugger()
     row("debugger", dbg or "not found (cdk debug needs GDB, or LLDB on macOS)", "ok" if dbg else "warn")
     for tool in ("cmake", "ninja"):
@@ -919,14 +911,14 @@ def _file_arg(p: argparse.ArgumentParser) -> None:
 
 def _build_opts(p: argparse.ArgumentParser) -> None:
     g = p.add_argument_group("build options (default: the launcher's settings)")
-    g.add_argument("-s", "--std", metavar="STD", help="standard: 17, 20, c++23, gnu++17, c11...")
+    g.add_argument("-s", "--std", metavar="STD", help="C or C++ standard: 17, 20, c++23, gnu++17, c11...")
     g.add_argument("-O", dest="opt", metavar="LEVEL", help="optimisation: -O0, -Og, -O2, -O3")
     g.add_argument("--san", action=argparse.BooleanOptionalAction, default=None,
                    help="memory checks (AddressSanitizer + UBSan, Linux and macOS)")
     g.add_argument("--whole", action="store_true", help="compile every source file of the folder")
-    g.add_argument("--flags", metavar="TEXT", help='extra GCC flags, e.g. --flags "-DLOCAL -march=native"')
+    g.add_argument("--flags", metavar="TEXT", help='extra compiler flags, e.g. --flags "-DLOCAL -march=native"')
     g.add_argument("--rebuild", action="store_true", help="build even if nothing changed")
-    g.add_argument("-v", "--verbose", action="store_true", help="show the GCC command")
+    g.add_argument("-v", "--verbose", action="store_true", help="show the compiler's command")
 
 
 def _run_opts(p: argparse.ArgumentParser, limit: bool = True, runs: bool = False) -> None:
@@ -943,7 +935,7 @@ def _run_opts(p: argparse.ArgumentParser, limit: bool = True, runs: bool = False
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog=PROG, formatter_class=argparse.RawDescriptionHelpFormatter,
-        description="C/C++ DevKit from the terminal: build and run C and C++ files with GCC.",
+        description=f"C/C++ DevKit from the terminal: build and run {languages.names('and')} files.",
         epilog=("examples:\n"
                 "  cdk                     run the file last run here (or choose one)\n"
                 "  cdk bv                  run the file whose name best matches 'bv'\n"
@@ -952,7 +944,8 @@ def build_parser() -> argparse.ArgumentParser:
                 "  cdk test                judge every sample (1.in/1.out, tests/...)\n"
                 "  cdk -p sol              run sol.cpp with the clipboard as its input\n"
                 "  cdk watch -T            re-test on every save\n"
-                "  cdk cmd sol             print the GCC command for sol.cpp\n"
+                "  cdk new sol.d           start a D file (or .c, .cpp)\n"
+                "  cdk cmd sol             print the compiler command for sol.cpp\n"
                 "Everything after -- goes to your program. Messages go to stderr, the program's output to stdout."))
     parser.add_argument("-V", "--version", action="version", version=f"{PROG} {__version__}")
     parser.add_argument("--color", choices=("auto", "always", "never"), default="auto", help=argparse.SUPPRESS)
@@ -972,7 +965,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = add("build", cmd_build, "compile only (always), into build/", ("b",))
     _file_arg(p); _build_opts(p)
 
-    p = add("cmd", cmd_cmd, "print the GCC command, without building")
+    p = add("cmd", cmd_cmd, "print the compiler command, without building")
     _file_arg(p); _build_opts(p)
     p.add_argument("--for", dest="mode", choices=sorted(CMD_MODES), default="run",
                    help="the command of another build: exe, debug, asm, vec (default: run)")
@@ -1005,7 +998,7 @@ def build_parser() -> argparse.ArgumentParser:
     _file_arg(p); _build_opts(p)
 
     p = add("new", cmd_new, "create a file from a template", ("n",))
-    p.add_argument("name", nargs="?", help="file name, e.g. sol.cpp or hello.c")
+    p.add_argument("name", nargs="?", help="file name, e.g. sol.cpp, hello.c or hello.d")
     p.add_argument("-t", "--template", metavar="KEY", help="template key (see --list)")
     p.add_argument("--list", action="store_true", help="list the templates")
     p.add_argument("--force", action="store_true", help="replace an existing file")
@@ -1013,7 +1006,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = add("list", cmd_list, "list the files with a main() under this folder", ("ls",))
     p.add_argument("folder", nargs="?", help="another folder")
 
-    add("doctor", cmd_doctor, "check GCC, the debugger and the PATH")
+    add("doctor", cmd_doctor, "check the compilers, the debugger and the PATH")
 
     from . import cli_completion
     p = add("completion", cmd_completion, "print a tab-completion script for bash, zsh or PowerShell")

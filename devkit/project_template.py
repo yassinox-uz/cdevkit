@@ -1,4 +1,4 @@
-"""Generates a ready-to-build CMake project for C or C++ with VS Code configuration."""
+"""Generates a ready-to-build project with VS Code configuration: CMake for C and C++, DUB for D."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import json
 import re
 from pathlib import Path
 
-from . import system
+from . import languages, system
 
 # CMake's C_STANDARD has no 89 value: 90 is the same language.
 _CMAKE_STD = {
@@ -57,6 +57,34 @@ int main() {
 }
 """
 
+MAIN_D = """\
+import std.stdio;
+
+import numbers;
+
+void main() {
+    writeln("Hello from D! 1 + 2 + 3 = ", total([1, 2, 3]));
+}
+"""
+
+# In a module of its own: `dub test` leaves out the file that holds main().
+NUMBERS_D = """\
+module numbers;
+
+/// The sum of the values.
+int total(const int[] values) {
+    int sum = 0;
+    foreach (v; values) sum += v;
+    return sum;
+}
+
+// Runs with:  dub test
+unittest {
+    assert(total([1, 2, 3]) == 6);
+    assert(total([]) == 0);
+}
+"""
+
 
 def safe_name(name: str) -> str:
     cleaned = re.sub(r"[^A-Za-z0-9_-]+", "_", name.strip()).strip("_-")
@@ -89,6 +117,8 @@ def debugger_settings() -> dict:
 def render(name: str, language: str, standard: str) -> dict[str, str]:
     """Return {relative path: file content} for the new project."""
     name = safe_name(name)
+    if language == "d":
+        return _render_dub(name)
     is_c = language == "c"
     lang = "C" if is_c else "CXX"
     ext = "c" if is_c else "cpp"
@@ -166,7 +196,7 @@ target_compile_options({name} PRIVATE -Wall -Wextra -Wpedantic)
     readme = f"""\
 # {name}
 
-A {"C" if is_c else "C++"} project ({standard}) built with CMake, Ninja and GCC.
+A {languages.LABELS[language]} project ({standard}) built with CMake, Ninja and GCC.
 
 ## Build and run
 
@@ -189,6 +219,62 @@ In VS Code: press `Ctrl+Shift+B` to build, `F5` to debug.
         ".clang-format": CLANG_FORMAT,
         ".clangd": CLANGD,
         ".gitignore": GITIGNORE,
+        "README.md": readme,
+    }
+
+
+def _render_dub(name: str) -> dict[str, str]:
+    """A D project: DUB is D's build tool, and `source/app.d` is where it looks for main()."""
+    exe = name + (".exe" if system.IS_WINDOWS else "")
+    package = name.lower()                       # DUB refuses capitals in a package's name
+    dub = {
+        "name": package,
+        "description": "A D program",
+        "targetType": "executable",
+        "targetName": name,
+        "targetPath": "build",
+        # Without Visual Studio, DMD forgets this library ("undefined symbol: fprintf").
+        "lflags-windows-dmd": ["legacy_stdio_definitions.lib"],
+    }
+
+    def task(label: str, command: str, group: dict | None = None) -> dict:
+        return {"label": label, "type": "shell", "command": command, "problemMatcher": [],
+                **({"group": group} if group else {})}
+    tasks = {"version": "2.0.0", "tasks": [
+        task("build (debug)", "dub build", {"kind": "build", "isDefault": True}),
+        task("build (release)", "dub build --build=release"),
+        task("test", "dub test", {"kind": "test", "isDefault": True}),
+    ]}
+    # DMD writes Microsoft's debug format on Windows, which GDB cannot read.
+    how = {"type": "cppvsdbg"} if system.IS_WINDOWS else {"type": "cppdbg", **debugger_settings()}
+    launch = {"version": "0.2.0", "configurations": [{
+        "name": "Debug", "request": "launch", "program": "${workspaceFolder}/build/" + exe,
+        "args": [], "cwd": "${workspaceFolder}", "stopAtEntry": False,
+        "preLaunchTask": "build (debug)", **how,
+    }]}
+    readme = f"""\
+# {name}
+
+A D project built with DUB.
+
+## Build, run and test
+
+```
+dub run
+dub test
+```
+
+The program is written to `build/{exe}`. In VS Code: press `Ctrl+Shift+B` to build, `F5` to debug.
+"""
+    return {
+        "dub.json": json.dumps(dub, indent=4) + "\n",
+        "source/app.d": MAIN_D,
+        "source/numbers.d": NUMBERS_D,
+        ".vscode/tasks.json": json.dumps(tasks, indent=2) + "\n",
+        ".vscode/launch.json": json.dumps(launch, indent=2) + "\n",
+        ".vscode/settings.json": json.dumps({"files.trimTrailingWhitespace": True,
+                                             "files.insertFinalNewline": True}, indent=2) + "\n",
+        ".gitignore": "build/\n.dub/\n*-test-application*\n*.exe\n*.pdb\n*.o\n*.obj\n",
         "README.md": readme,
     }
 
