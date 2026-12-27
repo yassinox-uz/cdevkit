@@ -1,4 +1,9 @@
-<p align="center"><img src="docs/banner.png" alt="DevKit for C, C++ and D" width="100%"></p>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="docs/banner-light.png">
+    <img src="docs/banner.png" alt="DevKit for C, C++ and D" width="100%">
+  </picture>
+</p>
 
 <p align="center">
   <a href="https://github.com/yassinox-uz/cdevkit/releases/latest"><img alt="latest release" src="https://img.shields.io/github/v/release/yassinox-uz/cdevkit?color=0aa5a5"></a>
@@ -365,7 +370,7 @@ docs/USER_GUIDE.md    Everything the apps do: options, run modes, samples, memor
 docs/ARCHITECTURE.md  How the code works, and how to add a run mode, a hint or an option
 docs/install/         Install guides with plain commands, one per system
 CHANGELOG.md          What changed in each version
-docs/banner.svg       Banner source (banner.png is rendered from it)
+docs/banner*.svg      Banner sources, dark and light (the .png files are rendered from them)
 tests/                Unit and off-screen GUI tests: python -m unittest discover tests
 tests/programs/       96 programs in C, C++ and D that the tests build and run
 .github/workflows/    CI on Windows, macOS and Linux
