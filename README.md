@@ -371,6 +371,7 @@ docs/ARCHITECTURE.md  How the code works, and how to add a run mode, a hint or a
 docs/install/         Install guides with plain commands, one per system
 CHANGELOG.md          What changed in each version
 docs/banner*.svg      Banner sources, dark and light (the .png files are rendered from them)
+docs/social-preview.*  The 1280x640 image for the GitHub social preview
 tests/                Unit and off-screen GUI tests: python -m unittest discover tests
 tests/programs/       96 programs in C, C++ and D that the tests build and run
 .github/workflows/    CI on Windows, macOS and Linux
