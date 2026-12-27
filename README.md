@@ -1,17 +1,17 @@
-<p align="center"><img src="docs/banner.png" alt="C/C++ DevKit" width="100%"></p>
+<p align="center"><img src="docs/banner.png" alt="DevKit for C, C++ and D" width="100%"></p>
 
 <p align="center">
-  <a href="https://github.com/yassinox12834/cdevkit/releases/latest"><img alt="latest release" src="https://img.shields.io/github/v/release/yassinox12834/cdevkit?color=0aa5a5"></a>
-  <a href="https://github.com/yassinox12834/cdevkit/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/yassinox12834/cdevkit/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/yassinox-uz/cdevkit/releases/latest"><img alt="latest release" src="https://img.shields.io/github/v/release/yassinox-uz/cdevkit?color=0aa5a5"></a>
+  <a href="https://github.com/yassinox-uz/cdevkit/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/yassinox-uz/cdevkit/actions/workflows/ci.yml/badge.svg"></a>
   <img alt="Windows, macOS, Linux" src="https://img.shields.io/badge/Windows%20%7C%20macOS%20%7C%20Linux-supported-0b6e8a">
   <img alt="licence MIT" src="https://img.shields.io/badge/licence-MIT-lightgrey">
 </p>
 
-A small Python app that sets up a complete **GCC** development environment for C and C++ on **Windows, macOS and Linux**, with **D** as an optional extra, plus a launcher that compiles and runs a single file with the standard you choose.
+**C/C++ DevKit** sets up everything you need to write **C, C++ and D** on **Windows, macOS and Linux**: GCC for C and C++, and, if you want it, a D compiler (DMD, LDC or GDC). Its launcher and the `cdk` command then build, run and test any `.c`, `.cpp` or `.d` file.
 
 <p align="center">
-  <img src="docs/launcher.png" alt="Launcher, dark appearance" width="49%">
-  <img src="docs/launcher-light.png" alt="Launcher, light appearance" width="49%">
+  <img src="docs/launcher.png" alt="Launcher running a D program, dark appearance" width="49%">
+  <img src="docs/launcher-light.png" alt="Launcher running a C++ program, light appearance" width="49%">
 </p>
 <p align="center">
   <img src="docs/setup.png" alt="Setup app" width="49%">
@@ -138,7 +138,7 @@ Full details in [CHANGELOG.md](CHANGELOG.md).
 
 ## Start
 
-For the version number, rely on the [latest GitHub release](https://github.com/yassinox12834/cdevkit/releases/latest). It is the reference; the badge above reads from it, and the files in this folder may be ahead of the last release. This README describes version **1.7.0**, and every version is listed in [CHANGELOG.md](CHANGELOG.md).
+For the version number, rely on the [latest GitHub release](https://github.com/yassinox-uz/cdevkit/releases/latest). It is the reference; the badge above reads from it, and the files in this folder may be ahead of the last release. This README describes version **1.9.0**, and every version is listed in [CHANGELOG.md](CHANGELOG.md).
 
 You'll need:
 

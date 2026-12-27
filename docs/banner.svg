@@ -11,18 +11,21 @@
   <rect width="1280" height="320" fill="#07080a"/>
   <rect x="0" y="316" width="1280" height="4" fill="url(#line)"/>
 
-  <!-- marks: two badges, outlined C and filled C++ -->
+  <!-- marks: one badge per language, C outlined, C++ filled, D in D's red -->
   <g font-family="'Inter Display', Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-weight="800">
-    <rect x="300" y="104" width="112" height="112" rx="24" fill="none" stroke="#3b82f6" stroke-width="3"/>
-    <text x="356" y="186" text-anchor="middle" font-size="70" fill="#3b82f6">C</text>
+    <rect x="294" y="104" width="112" height="112" rx="24" fill="none" stroke="#3b82f6" stroke-width="3"/>
+    <text x="350" y="186" text-anchor="middle" font-size="70" fill="#3b82f6">C</text>
 
-    <rect x="428" y="104" width="112" height="112" rx="24" fill="#3b82f6"/>
-    <text x="484" y="175" text-anchor="middle" font-size="42" letter-spacing="-0.5" fill="#07080a">C++</text>
+    <rect x="422" y="104" width="112" height="112" rx="24" fill="#3b82f6"/>
+    <text x="478" y="175" text-anchor="middle" font-size="42" letter-spacing="-0.5" fill="#07080a">C++</text>
+
+    <rect x="550" y="104" width="112" height="112" rx="24" fill="#e5484d"/>
+    <text x="607" y="186" text-anchor="middle" font-size="70" fill="#07080a">D</text>
   </g>
 
-  <!-- name and systems -->
+  <!-- name and systems: the badges read as the languages, so the name is just DevKit -->
   <g font-family="'Inter Display', Inter, 'Segoe UI', Helvetica, Arial, sans-serif">
-    <text x="580" y="176" font-size="68" font-weight="800" letter-spacing="-1.5" fill="#f2f4f7">C/C++ DevKit</text>
-    <text x="583" y="214" font-size="17" font-weight="600" letter-spacing="4" fill="#3b82f6">WINDOWS  ·  MACOS  ·  LINUX</text>
+    <text x="700" y="172" font-size="84" font-weight="800" letter-spacing="-2" fill="#f2f4f7">DevKit</text>
+    <text x="704" y="214" font-size="17" font-weight="600" letter-spacing="4" fill="#3b82f6">WINDOWS  ·  MACOS  ·  LINUX</text>
   </g>
 </svg>

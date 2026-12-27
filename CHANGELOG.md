@@ -439,11 +439,11 @@ Name: **1.4.0 "Run modes"**. New features that change nothing you relied on, so 
 
 - First release: setup app (packs, configure, verify) and launcher.
 
-[1.5.2]: https://github.com/yassinox12834/cdevkit/compare/1.5.1...1.5.2
-[1.5.1]: https://github.com/yassinox12834/cdevkit/compare/1.5.0...1.5.1
-[1.5.0]: https://github.com/yassinox12834/cdevkit/compare/1.4.0...1.5.0
-[1.4.0]: https://github.com/yassinox12834/cdevkit/compare/1.3.0...1.4.0
-[1.3.0]: https://github.com/yassinox12834/cdevkit/compare/1.2.0...1.3.0
-[1.2.0]: https://github.com/yassinox12834/cdevkit/compare/1.1.0...1.2.0
-[1.1.0]: https://github.com/yassinox12834/cdevkit/compare/1.0.0...1.1.0
-[1.0.0]: https://github.com/yassinox12834/cdevkit/releases/tag/1.0.0
+[1.5.2]: https://github.com/yassinox-uz/cdevkit/compare/1.5.1...1.5.2
+[1.5.1]: https://github.com/yassinox-uz/cdevkit/compare/1.5.0...1.5.1
+[1.5.0]: https://github.com/yassinox-uz/cdevkit/compare/1.4.0...1.5.0
+[1.4.0]: https://github.com/yassinox-uz/cdevkit/compare/1.3.0...1.4.0
+[1.3.0]: https://github.com/yassinox-uz/cdevkit/compare/1.2.0...1.3.0
+[1.2.0]: https://github.com/yassinox-uz/cdevkit/compare/1.1.0...1.2.0
+[1.1.0]: https://github.com/yassinox-uz/cdevkit/compare/1.0.0...1.1.0
+[1.0.0]: https://github.com/yassinox-uz/cdevkit/releases/tag/1.0.0
